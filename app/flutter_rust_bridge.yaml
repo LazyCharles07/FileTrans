@@ -1,0 +1,8 @@
+rust_input: crate::api
+# Derive src/frb_generated.rs from the canonical crate root. An explicit
+# ../core/src output retains ".." and fails the FRB 2.11 module prefix check.
+rust_root: ../core/
+dart_output: lib/generated
+add_mod_to_lib: false
+web: false
+dart_entrypoint_class_name: RustLib

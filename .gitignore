@@ -1,0 +1,45 @@
+# Rust、Flutter 和自动生成的平台工程
+/core/target/
+/core/src/frb_generated.rs
+/app/lib/generated/
+/app/.dart_tool/
+/app/.flutter-plugins*
+/app/.idea/
+/app/.metadata
+/app/*.iml
+/app/build/
+/app/linux/
+/app/android/
+
+# 构建产物、本机环境和测试数据
+/dist/
+/.tools/
+/.agents/
+/.aws/
+/.codex/
+.idea/
+.vscode/
+__pycache__/
+*.pyc
+*.log
+*.apk
+*.aab
+*.deb
+*.AppImage
+*.bundle
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+
+# 本地凭据和签名密钥
+.env
+.env.*
+!.env.example
+local.properties
+key.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key

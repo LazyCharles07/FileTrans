@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=FileTrans
+Comment=Transfer files on a local network
+Comment[zh_CN]=在局域网内安全传输文件
+Exec=filetrans
+Icon=filetrans
+Terminal=false
+Categories=Network;FileTransfer;
