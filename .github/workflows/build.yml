@@ -6,9 +6,9 @@ jobs:
   core:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: python3 scripts/check.py
@@ -20,14 +20,38 @@ jobs:
         target: [deb, android]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+      - name: Set up Android SDK and NDK
+        if: matrix.target == 'android'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0 ndk;27.0.12077973'
+      - name: Verify Android toolchain
+        if: matrix.target == 'android'
+        run: |
+          ndk="${ANDROID_HOME:?Missing ANDROID_HOME}/ndk/27.0.12077973"
+          for tool in "$ANDROID_HOME/platform-tools/adb" \
+                      "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+                      "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"; do
+            test -x "$tool" || { echo "::error::Missing executable $tool"; exit 1; }
+          done
+          test -s "$ANDROID_HOME/platforms/android-36/android.jar" || {
+            echo "::error::Missing Android SDK Platform 36"; exit 1;
+          }
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+      - name: Install cargo-ndk
+        if: matrix.target == 'android'
+        run: |
+          cargo install cargo-ndk --version 4.1.2 --locked
+          cargo ndk --version
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.35.7'
@@ -38,13 +62,8 @@ jobs:
           sudo apt-get install -y libgtk-3-dev clang cmake ninja-build pkg-config
           cargo install cargo-expand --locked
           cargo install flutter_rust_bridge_codegen --version 2.11.1 --locked
-      - if: matrix.target == 'android'
-        run: |
-          cargo install cargo-ndk --version 4.1.2 --locked
-          sdkmanager "ndk;27.0.12077973" "platforms;android-36"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
       - run: scripts/build.sh ${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: filetrans-${{ matrix.target }}
           path: dist/
