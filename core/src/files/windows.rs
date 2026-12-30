@@ -2,7 +2,7 @@ use anyhow::{ensure, Result};
 use std::{
     fs::{File, Metadata, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
-    mem::{offset_of, size_of},
+    mem::{size_of, size_of_val},
     os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
         io::{AsRawHandle, FromRawHandle},
@@ -197,14 +197,17 @@ pub(super) fn publish(parent: &File, root: &File, _name: &str, target: &str) -> 
     // The rename has a variable-length UTF-16 tail. Keep it aligned and
     // leave ReplaceIfExists false, so collisions are retried by Stage.
     let name: Vec<_> = target.encode_utf16().collect();
-    let start = offset_of!(FILE_RENAME_INFORMATION, FileName);
-    let bytes = start + name.len() * 2;
+    // Reserve the full header plus the name. Address the flexible field
+    // directly: Rust 1.101 expands offset_of! to syntax FRB 2.11 cannot parse.
+    let name_bytes = size_of_val(name.as_slice());
+    let bytes = size_of::<FILE_RENAME_INFORMATION>() + name_bytes;
     let mut buffer = vec![0usize; bytes.div_ceil(size_of::<usize>())];
     let raw = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
     unsafe {
         (*raw).RootDirectory = parent.as_raw_handle();
-        (*raw).FileNameLength = (name.len() * 2) as u32;
-        ptr::copy_nonoverlapping(name.as_ptr(), raw.byte_add(start).cast(), name.len());
+        (*raw).FileNameLength = name_bytes as u32;
+        let destination = (&raw mut (*raw).FileName).cast::<u16>();
+        ptr::copy_nonoverlapping(name.as_ptr(), destination, name.len());
         check(NtSetInformationFile(
             root.as_raw_handle(),
             &mut IO_STATUS_BLOCK::default(),
