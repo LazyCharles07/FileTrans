@@ -129,7 +129,7 @@ class _ReceiveDialogState extends State<_ReceiveDialog> {
                         ? '选择接收文件夹'
                         : android
                             ? storageLabel(dest!)
-                            : dest!),
+                            : displayPath(dest!)),
                     subtitle: android
                         ? Text(dest == null
                             ? '请选择本机可写的文件夹'

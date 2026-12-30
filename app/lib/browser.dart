@@ -274,7 +274,7 @@ class _Browser extends State<Browser> {
     }
     String label(Directory e) => e.path == home
         ? (d.m.androidStorage ? '应用内文件' : '我的文件')
-        : p.basename(e.path);
+        : e.parent.path == e.path ? e.path : p.basename(e.path);
     final colors = Theme.of(context).colorScheme;
     return LayoutBuilder(builder: (_, bounds) {
       final showParent = bounds.maxWidth >= 228 && trail.length > 1;
@@ -741,7 +741,7 @@ class _EntryCellState extends State<_EntryCell> {
                 borderRadius: BorderRadius.circular(9),
                 hoverColor: colors.primary.withValues(alpha: .05),
                 onTap: widget.tap,
-                onDoubleTap: Platform.isLinux ? widget.enter : null,
+                onDoubleTap: isDesktop ? widget.enter : null,
                 onLongPress: widget.toggle,
                 child: widget.grid
                     ? Stack(children: [

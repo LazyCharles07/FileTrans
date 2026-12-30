@@ -1,9 +1,16 @@
 use crate::documents::{self, Documents, RecentFile};
 use anyhow::{bail, ensure, Context, Result};
-use rustix::fs::{mkdirat, openat, renameat_with, Mode, OFlags, RenameFlags, CWD};
+#[cfg(unix)]
+#[path = "files/unix.rs"]
+mod local;
+#[cfg(windows)]
+#[path = "files/windows.rs"]
+mod local;
+
+use local::{directory, source_file, FileExt};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet, fs::{self, File}, os::unix::fs::{FileExt, MetadataExt},
+    collections::HashSet, fs::{self, File},
     path::{Path, PathBuf},
 };
 use tokio_util::sync::CancellationToken;
@@ -38,10 +45,15 @@ impl Manifest {
     pub fn validate(&self) -> Result<u64> {
         ensure!(!self.0.is_empty() && self.0.len() <= 100_000, "文件数量超出范围");
         let mut names = HashSet::new();
+        #[cfg(windows)]
+        let mut windows_names = HashSet::new();
         let mut dirs = HashSet::new();
         let mut total = 0u64;
         for e in &self.0 {
             ensure!(safe(&e.name) && names.insert(e.name.as_str()), "无效或重复的路径");
+            #[cfg(windows)]
+            ensure!(local::valid_name(&e.name) && windows_names.insert(e.name.to_uppercase()),
+                "Windows 不支持该名称或存在同名项目：{}", e.name);
             if let Some((parent, _)) = e.name.rsplit_once('/') {
                 ensure!(dirs.contains(parent), "缺少上层目录");
             }
@@ -80,17 +92,6 @@ fn safe(name: &str) -> bool {
             matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')))
 }
 
-fn directory(p: &Path) -> Result<File> {
-    Ok(openat(CWD, p, OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW, Mode::empty())?.into())
-}
-
-fn source_file(p: &Path) -> Result<File> {
-    let f: File = openat(CWD, p, OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW |
-        OFlags::NONBLOCK, Mode::empty())?.into();
-    ensure!(f.metadata()?.is_file(), "源文件不可用");
-    Ok(f)
-}
-
 fn digest(f: &File, cancel: &CancellationToken, chunks: bool) -> Result<(String, Vec<String>)> {
     let size = f.metadata()?.len();
     let mut whole = blake3::Hasher::new();
@@ -126,6 +127,8 @@ impl Source {
             p.to_string_lossy().starts_with("ftsrc:d/")
         } else {
             let meta = p.symlink_metadata()?;
+            #[cfg(windows)]
+            if local::reparse_point(&meta) { return Ok(()); }
             if !meta.is_dir() && !meta.is_file() { return Ok(()); }
             meta.is_dir()
         };
@@ -198,7 +201,7 @@ impl Stage {
         } else {
             let name = format!(".filetrans-{id}.part");
             let parent = directory(dest)?;
-            let root = subdir(&parent, &name, true)?;
+            let root = local::stage(&parent, &name)?;
             Output::Local { parent, root, name }
         };
         Ok(Self { output, dest:dest.into(), manifest })
@@ -211,15 +214,9 @@ impl Stage {
         };
         let mut iter = e.name.split('/').peekable();
         while let Some(component) = iter.next() {
-            if !e.dir && iter.peek().is_none() {
-                let mut flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
-                if create { flags |= OFlags::CREATE; }
-                let file: File = openat(&dir, component, flags, Mode::from_bits_truncate(0o600))?.into();
-                let meta = file.metadata()?;
-                ensure!(meta.is_file() && meta.nlink() == 1, "临时文件异常");
-                return Ok(Some(file));
-            }
-            dir = subdir(&dir, component, create)?;
+            let folder = e.dir || iter.peek().is_some();
+            dir = local::child(&dir, component, folder, create)?;
+            if !folder { return Ok(Some(dir)); }
         }
         Ok(None)
     }
@@ -227,17 +224,22 @@ impl Stage {
     pub fn missing(&self, cancel: &CancellationToken) -> Result<(Vec<Part>, u64)> {
         let mut missing = vec![];
         let mut bytes = 0;
+        #[cfg(windows)]
+        let mut required = 0;
         let mut buf = vec![0; BLOCK];
         let mut available = None;
         for (i,e) in self.manifest.0.iter().enumerate() {
             ensure!(!cancel.is_cancelled(), "已中断");
             let Some(f) = self.file(e, true)? else { continue };
+            #[cfg(unix)]
             if available.is_none() && matches!(self.output, Output::Shared(_)) {
                 if let Ok(stat) = rustix::fs::fstatvfs(&f) {
                     available = Some(stat.f_bavail.saturating_mul(stat.f_frsize));
                 }
             }
             let previous = missing.len();
+            #[cfg(windows)]
+            let before = bytes;
             let old = f.metadata()?.len();
             if old != e.size { f.set_len(e.size)?; }
             for j in 0..e.hashes.len() {
@@ -251,6 +253,13 @@ impl Stage {
                 missing.push(part);
                 bytes += len as u64;
             }
+            // On NTFS set_len can already reserve the space needed for
+            // missing blocks. Count only space still to be allocated.
+            #[cfg(windows)]
+            {
+                let allocated = fs2::FileExt::allocated_size(&f).unwrap_or(0);
+                required += (bytes - before).min(e.size.saturating_sub(allocated));
+            }
             if let Output::Shared(docs) = &self.output {
                 if missing.len() > previous {
                     docs.recent.remember_first(Path::new(&e.name), f);
@@ -260,7 +269,9 @@ impl Stage {
         if matches!(self.output, Output::Local { .. }) {
             available = Some(fs2::available_space(&self.dest)?);
         }
-        ensure!(available.is_none_or(|space| space >= bytes), "目标磁盘空间不足");
+        #[cfg(unix)]
+        let required = bytes;
+        ensure!(available.is_none_or(|space| space >= required), "目标磁盘空间不足");
         Ok((missing, bytes))
     }
 
@@ -290,29 +301,19 @@ impl Stage {
     }
 
     pub fn publish(&self) -> Result<PathBuf> {
-        let (parent, name) = match &self.output {
+        let (parent, root, name) = match &self.output {
             Output::Shared(docs) => return docs.publish(),
-            Output::Local { parent, name, .. } => (parent, name),
+            Output::Local { parent, root, name } => (parent, root, name),
         };
         let label = format!("FileTrans-{}", &name[11..19]);
         for i in 0..1000 {
             let target = if i == 0 { label.clone() } else { format!("{label} ({i})") };
-            match renameat_with(parent, name.as_str(), parent, target.as_str(), RenameFlags::NOREPLACE) {
+            match local::publish(parent, root, name, &target) {
                 Ok(()) => return Ok(self.dest.join(target)),
-                Err(rustix::io::Errno::EXIST) => continue,
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(err) => return Err(err.into()),
             }
         }
         bail!("目标目录重名过多")
     }
-}
-
-fn subdir(parent: &File, name: &str, create: bool) -> Result<File> {
-    if create {
-        match mkdirat(parent, name, Mode::from_bits_truncate(0o700)) {
-            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-            Err(err) => return Err(err.into()),
-        }
-    }
-    Ok(openat(parent, name, OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?.into())
 }

@@ -11,6 +11,7 @@ import 'generated/api.dart' as native;
 
 typedef RowData = Map<String, dynamic>;
 const platform = MethodChannel('org.filetrans/native');
+final isDesktop = Platform.isLinux || Platform.isWindows;
 final model = ChangeNotifierProvider((ref) => Transfers());
 
 Future<dynamic> request(String op, [RowData args = const {}]) async {
@@ -139,8 +140,9 @@ class Transfers extends ChangeNotifier {
       name = await platform.invokeMethod<String>('name') ?? name;
       await platform.invokeMethod('configure', {'home': home!.path});
     } else {
-      home = Directory(Platform.environment['HOME'] ?? dir.path);
-      if (Platform.isLinux) locations = await desktopLocations(home!);
+      final homeKey = Platform.isWindows ? 'USERPROFILE' : 'HOME';
+      home = Directory(Platform.environment[homeKey] ?? dir.path);
+      if (isDesktop) locations = await desktopLocations(home!);
     }
     destination = Platform.isAndroid
         ? home!.path
@@ -153,7 +155,7 @@ class Transfers extends ChangeNotifier {
         final values = jsonDecode(await preferences.readAsString()) as RowData;
         name = values['name'] as String;
         final path = values['dest'] as String;
-        if (Platform.isLinux && await Directory(path).exists())
+        if (isDesktop && await Directory(path).exists())
           destination = path;
         if (Platform.isAndroid) {
           androidTree = values['androidTree'] as String?;

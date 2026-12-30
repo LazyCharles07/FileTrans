@@ -9,6 +9,7 @@ fn sample(root: &Path) -> Result<Source> {
     fs::create_dir_all(dir.join("空文件夹"))?;
     fs::write(dir.join("a.bin"), vec![42u8;BLOCK+2])?;
     fs::write(dir.join("empty"), [])?;
+    #[cfg(unix)]
     if !dir.join("link").is_symlink() { std::os::unix::fs::symlink("/etc",dir.join("link"))?; }
     Source::scan(vec![dir],&CancellationToken::new())
 }
@@ -54,6 +55,9 @@ fn reject_unsafe_names_and_links() -> Result<()> {
     }
     let d = tempdir()?;
     let id = super::state::nonce();
+    #[cfg(windows)]
+    fs::write(d.path().join(format!(".filetrans-{id}.part")), [])?;
+    #[cfg(unix)]
     std::os::unix::fs::symlink(d.path(),d.path().join(format!(".filetrans-{id}.part")))?;
     assert!(Stage::open(d.path(),&id,sample(d.path())?.manifest).is_err());
     Ok(())
@@ -68,6 +72,60 @@ async fn both_proofs_are_required() {
             wire::authenticate(&mut b,false,password,[binding;32]));
         assert_eq!((s.is_ok(),r.is_ok()), (ok,ok));
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_rejects_ambiguous_names_before_writing() {
+    let folder = |name: &str| Entry {
+        name: name.into(), dir: true, size: 0, hashes: vec![], whole: String::new(),
+    };
+    for name in ["aux.txt", "COM1", "lpt².doc", "Nul .bin", "con", "a.", "a ", "x|y",
+        "a?b", "a*b", "a<b", "a>b", "x:y", "a\"b", "CONOUT$"] {
+        assert!(Manifest(vec![folder(name)]).validate().is_err(), "{name}");
+    }
+    assert!(Manifest(vec![folder("资料"), folder("资料/A"), folder("资料/a")]).validate().is_err());
+    assert!(Manifest(vec![folder("COM10"), folder("auxiliary")]).validate().is_ok());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_resume_rejects_hard_links() -> Result<()> {
+    let dir = tempdir()?;
+    let id = super::state::nonce();
+    let partial = dir.path().join(format!(".filetrans-{id}.part")).join("资料");
+    fs::create_dir_all(&partial)?;
+    let original = dir.path().join("original");
+    fs::write(&original, b"keep")?;
+    fs::hard_link(&original, partial.join("a.bin"))?;
+    let stage = Stage::open(dir.path(), &id, sample(dir.path())?.manifest)?;
+    assert!(stage.missing(&CancellationToken::new()).is_err());
+    assert_eq!(fs::read(original)?, b"keep");
+    Ok(())
+}
+
+#[test]
+fn publish_never_replaces_existing_directory_or_file() -> Result<()> {
+    let dir = tempdir()?;
+    let target = dir.path().canonicalize()?;
+    let id = super::state::nonce();
+    let label = format!("FileTrans-{}", &id[..8]);
+    fs::create_dir(target.join(&label))?;
+    let file = target.join(format!("{label} (1)"));
+    fs::write(&file, b"keep")?;
+    let cancel = CancellationToken::new();
+    let empty = target.join("空目录");
+    fs::create_dir(&empty)?;
+    let src = Source::scan(vec![empty], &cancel)?;
+    let stage = Stage::open(&target, &id, src.manifest)?;
+    stage.missing(&cancel)?;
+    stage.verify(&cancel)?;
+    let published = stage.publish()?;
+    assert_eq!(published, target.join(format!("{label} (2)")));
+    assert!(published.join("空目录").is_dir());
+    assert!(target.join(label).is_dir());
+    assert_eq!(fs::read(file)?, b"keep");
+    Ok(())
 }
 
 async fn wait(engine: &Arc<Engine>, status: &str) -> Result<String> {
@@ -115,7 +173,7 @@ fn partial_cleanup_is_scoped_to_one_ledger_entry() -> Result<()> {
     let dir = tempdir()?;
     let db = Engine::init(dir.path())?;
     let j = db.create("127.0.0.1:4".parse()?,vec![],CancellationToken::new())?;
-    let id = db.stage(&j.id,"test",dir.path())?;
+    let id = db.stage(&j.id,"test",&dir.path().canonicalize()?)?;
     let temp = dir.path().join(format!(".filetrans-{id}.part"));
     fs::create_dir(&temp)?;
     fs::write(dir.path().join("keep"),"original")?;

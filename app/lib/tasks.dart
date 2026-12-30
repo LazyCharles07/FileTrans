@@ -123,7 +123,7 @@ extension QueueViews on _Desk {
                                   if (t['status'] == 'done' && !sender)
                                     SelectableText(m.androidStorage
                                         ? storageLabel(dest)
-                                        : t['dest']),
+                                        : displayPath(dest)),
                                   Wrap(spacing: 8, children: [
                                     if (!history) ...[
                                       if (t['status'] == 'queued' &&
@@ -218,10 +218,7 @@ extension QueueViews on _Desk {
                                                         t['dest']);
                                                   }
                                                 } else {
-                                                  await Process.start(
-                                                      'xdg-open', [t['dest']],
-                                                      mode: ProcessStartMode
-                                                          .detached);
+                                                  await openFolder(dest);
                                                 }
                                               }),
                                           label: Text(m.androidStorage

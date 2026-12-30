@@ -165,7 +165,7 @@ extension Devices on _Desk {
                                   Flexible(
                                       child: Text(
                                           count > 0
-                                              ? (Platform.isLinux
+                                              ? (isDesktop
                                                   ? '拖放文件到设备即可发送'
                                                   : '点选设备即可发送')
                                               : '口令验证 · 加密传输',
@@ -256,7 +256,7 @@ class _PeerCardState extends State<_PeerCard> {
         builder: (ctx, candidates, _) {
           final active = external || candidates.isNotEmpty;
           return DropTarget(
-              enable: Platform.isLinux && current,
+              enable: isDesktop && current,
               onDragEntered: (_) => setState(() => external = true),
               onDragExited: (_) => setState(() => external = false),
               onDragDone: (d) {

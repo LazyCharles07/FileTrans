@@ -10,6 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:path/path.dart' as p;
 import 'generated/frb_generated.dart';
+import 'locations.dart';
 import 'model.dart';
 
 part 'browser.dart';
@@ -26,10 +27,12 @@ const radius = BorderRadius.all(Radius.circular(15));
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
-    final library = Platform.isLinux
-        ? p.join(p.dirname(Platform.resolvedExecutable), 'lib',
-            'libfiletrans_core.so')
-        : 'libfiletrans_core.so';
+    final bin = p.dirname(Platform.resolvedExecutable);
+    final library = switch (Platform.operatingSystem) {
+      'windows' => p.join(bin, 'filetrans_core.dll'),
+      'linux' => p.join(bin, 'lib', 'libfiletrans_core.so'),
+      _ => 'libfiletrans_core.so',
+    };
     await RustLib.init(externalLibrary: ExternalLibrary.open(library));
     runApp(const ProviderScope(child: FileTrans()));
   } catch (e) {
@@ -53,7 +56,11 @@ class FileTrans extends StatelessWidget {
     );
     return ThemeData(
       useMaterial3: true,
-      fontFamilyFallback: Platform.isLinux ? const ['Noto Sans CJK SC'] : null,
+      fontFamilyFallback: switch (Platform.operatingSystem) {
+        'windows' => const ['Microsoft YaHei UI', 'Microsoft YaHei'],
+        'linux' => const ['Noto Sans CJK SC'],
+        _ => null,
+      },
       colorScheme: colors,
       scaffoldBackgroundColor:
           dark ? const Color(0xff111723) : const Color(0xfff4f7fc),
@@ -447,7 +454,8 @@ class _Desk extends ConsumerState<Desk> {
   Widget sidebar(ColorScheme colors) {
     final path = currentFolder?.path ?? m.home!.path;
     final shortcut = m.locations
-        .where((e) => p.equals(e.path, path) || p.isWithin(e.path, path))
+        .where((e) => p.equals(e.path, path) ||
+            (!p.equals(path, m.home!.path) && p.isWithin(e.path, path)))
         .firstOrNull;
     Widget row(String title, IconData icon, bool active, VoidCallback onTap,
         {int count = 0}) {

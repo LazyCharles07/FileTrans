@@ -5,7 +5,6 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::{
     fs::File,
-    os::fd::FromRawFd,
     path::{Path, PathBuf},
 };
 
@@ -67,13 +66,37 @@ fn call(v: Value) -> Result<Value> {
     RESOLVER.with(|r| r.borrow().as_ref().context("未连接测试存储")?(v))
 }
 
+#[cfg(all(windows, not(test)))]
+fn descriptor(_: Value) -> Result<File> {
+    anyhow::bail!("仅支持 Android")
+}
+
+#[cfg(any(unix, test))]
 fn descriptor(reply: Value) -> Result<File> {
+    #[cfg(unix)]
+    use std::os::fd::FromRawFd;
+    #[cfg(unix)]
     let fd = i32::try_from(reply["fd"].as_u64().context("未获得文件描述符")?)?;
     // The only producers are detachFd() in Storage.kt and the test resolver.
     // Ownership transfers exactly once and never comes from the network.
+    #[cfg(unix)]
     let file = unsafe { File::from_raw_fd(fd) };
+    #[cfg(all(test, windows))]
+    let file = {
+        use std::os::windows::io::FromRawHandle;
+        let handle = reply["fd"].as_u64().context("missing test handle")?;
+        unsafe { File::from_raw_handle(handle as *mut _) }
+    };
     ensure!(file.metadata()?.is_file(), "请使用支持随机访问的本地文件");
     Ok(file)
+}
+
+#[cfg(all(not(target_os = "android"), test))]
+pub(crate) fn test_handle(file: File) -> usize {
+    #[cfg(unix)]
+    { std::os::fd::IntoRawFd::into_raw_fd(file) as usize }
+    #[cfg(windows)]
+    { std::os::windows::io::IntoRawHandle::into_raw_handle(file) as usize }
 }
 
 pub fn read_source(p: &Path) -> Result<File> {
@@ -179,7 +202,7 @@ pub fn discard(id: &str, dest: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::files::{Source, Stage, BLOCK};
-    use std::{fs, fs::OpenOptions, os::fd::IntoRawFd};
+    use std::{fs, fs::OpenOptions};
     use tokio_util::sync::CancellationToken;
 
     #[test]
@@ -196,7 +219,7 @@ mod tests {
                         json!({"items":["ftsrc:f/secret/file.bin","ftsrc:d/child/empty"]})
                     }
                     "list" => json!({"items":[]}),
-                    "read" => json!({"fd":File::open(dir.join("source"))?.into_raw_fd()}),
+                    "read" => json!({"fd":test_handle(File::open(dir.join("source"))?)}),
                     "begin" => {
                         assert_eq!(v["label"], "资料");
                         assert_eq!(v["dir"], true);
@@ -218,7 +241,7 @@ mod tests {
                                 .create(v["create"] == true)
                                 .truncate(false)
                                 .open(path)?;
-                            json!({"fd":file.into_raw_fd()})
+                            json!({"fd":test_handle(file)})
                         }
                     }
                     "publish" => {
@@ -279,7 +302,7 @@ mod tests {
                 }
                 "entry" => {
                     assert_eq!(v["path"],"");
-                    json!({"fd":OpenOptions::new().read(true).write(true).open(&pending)?.into_raw_fd()})
+                    json!({"fd":test_handle(OpenOptions::new().read(true).write(true).open(&pending)?)})
                 }
                 "publish" => json!({"result":"ftopen:f/id/Download/FileTrans/演示.txt"}),
                 _ => anyhow::bail!("unexpected call"),

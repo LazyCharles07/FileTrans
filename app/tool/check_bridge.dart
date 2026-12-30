@@ -6,9 +6,13 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 
 Future<void> main(List<String> args) async {
-  final db = await Directory.systemTemp.createTemp('filetrans-check-');
+  // Windows keeps SQLite handles open until the Dart process exits. The
+  // Windows build script owns and removes the optional scratch directory.
+  final db = args.length == 2
+      ? Directory(args[1])
+      : await Directory.systemTemp.createTemp('filetrans-check-');
   try {
-    await RustLib.init(externalLibrary: ExternalLibrary.open(args.single));
+    await RustLib.init(externalLibrary: ExternalLibrary.open(args.first));
     Future<dynamic> call(String op) async {
       final result = jsonDecode(await api.command(
           input: jsonEncode({
@@ -31,6 +35,6 @@ Future<void> main(List<String> args) async {
     print('Dart → Rust OK. Initial state: $state / history: $history');
     RustLib.dispose();
   } finally {
-    await db.delete(recursive: true);
+    if (args.length == 1) await db.delete(recursive: true);
   }
 }

@@ -13,6 +13,25 @@ jobs:
           python-version: '3.12'
       - run: python3 scripts/check.py
       - run: cargo test --locked --manifest-path core/Cargo.toml
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          channel: stable
+          cache: true
+      - run: |
+          cargo install cargo-expand --locked
+          cargo install flutter_rust_bridge_codegen --version 2.11.1 --locked
+      - run: ./scripts/build-windows.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: filetrans-windows
+          path: dist/FileTrans-windows-x86_64.zip
+          if-no-files-found: error
   bundle:
     strategy:
       fail-fast: false

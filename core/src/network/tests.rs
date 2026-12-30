@@ -1,7 +1,7 @@
 use super::*;
 use crate::documents::RESOLVER;
 use serde_json::json;
-use std::{fs, fs::OpenOptions, os::fd::IntoRawFd, path::Path};
+use std::{fs, fs::OpenOptions, path::Path};
 
 #[test]
 fn legacy_ready_does_not_enable_inline() -> Result<()> {
@@ -84,7 +84,7 @@ fn run_transfer(scenario: Scenario) -> Result<()> {
                                     handle.set_len(8 * 1024 * 1024 + 37)?;
                                     handle = fs::File::open(file)?;
                                 }
-                                json!({"fd":handle.into_raw_fd()})
+                                json!({"fd":crate::documents::test_handle(handle)})
                             }
                         }
                         "publish" if single => {

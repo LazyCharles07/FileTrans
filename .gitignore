@@ -9,6 +9,7 @@
 /app/*.iml
 /app/build/
 /app/linux/
+/app/windows/
 /app/android/
 
 # 构建产物、本机环境和测试数据
