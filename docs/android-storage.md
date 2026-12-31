@@ -1,50 +1,53 @@
-# Android 存储与升级 · 0.2.2
+# Android storage and upgrades · 0.2.2
 
-直接在手机或平板打开 `dist/FileTrans-test.apk` 并选择更新。保留旧应用和应用数据。电脑端也请退出旧进程，启动新版。双方的「设置」底部应显示 0.2.2。与旧版连接时无法恢复选目录期间被重置的连接。覆盖安装需使用相同的测试签名。若签名不同，请先保留原应用并导出应用内文件，避免因卸载丢失数据。
+**English** | [简体中文](android-storage.zh-CN.md) · [Back to README](../README.md)
 
-## 收到的文件在哪里
+Open `dist/FileTrans-test.apk` on your phone or tablet and choose **Update**. Keep the existing app and its data. On the computer, exit the old process and start the new version. Check that both devices show 0.2.2 at the bottom of **Settings**. Older versions cannot restore a connection that resets while you choose a folder.
 
-默认模式为「自动」。传输前核对清单和保存位置，点位置可以为本次任务换目录。Android 会在用户确认接收后创建临时文件。输入口令限时 120 秒，通过验证后有 10 分钟核对清单、选择和重试保存位置。首次测试大批次前也可以先从「设置 → 默认接收目录」完成授权。
+An in-place update requires the same test signing key. If the signatures differ, keep the existing app installed until you have exported your in-app files. Uninstalling the app can erase them.
 
-| 选择 | 完成后的位置 | 空间占用 |
+## Find received files
+
+The default storage mode is **Automatic**. Review the file list and destination before accepting a transfer. Tap the destination to change it for this transfer. Android creates temporary files after you accept. You have 120 seconds to enter the passcode. Once authenticated, you have 10 minutes to review the list, choose a destination, and retry if necessary. Before receiving a large batch, you can grant folder access in **Settings → Default receive folder**.
+
+| Selection | Where to find the files | Storage use |
 | --- | --- | --- |
-| 自动，单个普通文件 | 系统下载目录 `Download/FileTrans/` | 直接写入一份待发布文件，整文件校验后发布 |
-| 自动，文件夹或多项 | 首次选择的本机或存储卡文件夹，例如 `Documents/FileTrans` | 在目标位置写入一份带有 `.part` 标记的文件或目录，完成后重命名 |
-| 指定系统文件夹 | 所有新任务默认写入该文件夹 | 单项保留原名，多项放进独立的 FileTrans 子目录。重名时另取名称 |
-| 应用内 | FileTrans 的「我的文件」 | 导出到其他目录时会产生额外副本 |
+| Automatic, one regular file | `Download/FileTrans/` in system storage | FileTrans writes one pending file and publishes it after verifying the entire file. |
+| Automatic, a folder or multiple items | The folder you choose on the device or SD card the first time, such as `Documents/FileTrans` | FileTrans writes a single file or folder marked `.part` at the destination and renames it on completion. |
+| Specific system folder | The selected folder becomes the default for new transfers. | A single item keeps its name. Multiple items go into a separate FileTrans subfolder. Name conflicts get a new name. |
+| In-app storage | **My files** in FileTrans | Exporting to another folder creates an additional copy. |
 
-系统可能使用“下载”或“Download”显示同一个目录。历史记录会显示实际返回的名称。点「打开」会调用系统应用，若设备没有能打开该类型的应用，可在系统文件管理器中按显示位置查看。系统文件不会再复制回应用内列表。
+Your device may display a localized name for `Download`. **History** shows the actual name returned by the system. Tap **Open** to launch a system app. If no app can open the file type, browse to the displayed location in the system file manager. Files saved directly to system storage stay there without an extra copy in **My files**.
 
-直存仍需目标文件本身的空间。文件系统、元数据、云服务商自己的缓存和重复发送成功的文件也会占用空间。传输中请保留临时项目原样。授权目录中的临时项目可能提前可见，私密内容可以选应用内接收。应用不申请所有文件访问权限。
+Direct writes still require space for the files themselves. Allow for filesystem overhead, metadata, cloud provider caches, and any duplicate transfers. Leave temporary items in place during a transfer. They may be visible in a shared folder before the transfer finishes. For private content, consider in-app storage. FileTrans does not request Android's all-files access permission.
 
-## 选择目录或接收失败时
+## Troubleshoot folder selection and incoming transfers
 
-- 双方均为 0.2.2 时，打开手机系统选择器前，电脑会显示「对方正在选择接收文件夹」。如连接被重置，电脑会尝试恢复本次请求。返回后点「确认接收」，连接恢复期间请保留两端通道。如果手机已记住一个授权目录，可直接点它，省去打开系统选择器的步骤。
+- With 0.2.2 on both devices, the computer indicates that the receiver is choosing a folder before the phone opens the system picker. If the connection resets, the computer tries to restore the request. Return to FileTrans and tap **Confirm receipt**. Keep both channels open during recovery. Tap a previously authorized folder to skip the system picker.
+- Backing out of the picker keeps the current request open. If access fails, the folder becomes unavailable, or temporary files cannot be created, retry or tap **Choose another folder**. Choose a writable local subfolder such as `Documents/FileTrans`. If Android grants only temporary access, you may need to select the folder again next time.
+- If the folder still fails, tap **Receive in app**, then **Confirm receipt**. FileTrans only changes destinations when you choose to do so. Progress at the original location remains separate. You can clear it in **History**. Only the original location can reuse those chunks.
+- If you press Back at the passcode prompt, open **Transfer queue** and tap **Handle request**. Start again with a new passcode if you reject the request, it times out, the channel closes, the app exits, or recovery fails.
+- If the queue keeps waiting for the first chunk to be written, check the receiver's queue and history first. A disk write error during transfer stops the task. FileTrans rechecks written chunks on the next connection. When reporting a problem, include the transfer stage and error text from both devices. Redact personal details and never share the passcode.
 
-- 从系统选择器直接返回会保留本次请求。读写授权失败、目录不可用或准备临时文件失败后，可重试或点「重选文件夹」。选本机可写的子目录，例如 `Documents/FileTrans`。只有临时授权的目录本次可用，之后可能需要重新选择。
-- 若仍不能使用该目录，点「应用内接收」，再点「确认接收」。应用不会擅自更换目标。换位置后原位置的进度独立保留，可在历史中单独清理。只有原位置能复用旧分块。
-- 输入口令时按返回键，可在「传输队列」点「处理请求」。点「拒绝」、超时、关闭通道、进程退出或未能恢复原请求后需用新口令重新发起。
-- 若队列一直显示等待写入首个分块，请先看接收端队列和历史。传输开始后出现实际磁盘写入错误时任务会停止，已写入的分块会在下次连接时复核。报告问题时请带上两端显示的阶段和错误文字，遮住个人信息，勿发送口令。
+## Send from your phone
 
-## 从手机发送
+Choose files or folders from the **+** menu, or share them from another app. FileTrans reads the source through Android's document APIs. File data bypasses Flutter. Leave the originals unchanged while sending. Files that support random access need no extra in-app copy. If sharing permission expires, reselect the original files in **History**.
 
-在加号菜单选择文件或文件夹，也可从其他应用分享。FileTrans 通过系统文档接口读取源文件，内容不经过 Flutter。发送时请保留原文件不变。源文件可随机读取时无需在应用内再导入一份。分享授权失效后，从历史记录重新选择原文件。
+For sources that support only sequential reads, choose **Compatibility mode** on the failed transfer and confirm the copy. This requires space for roughly one additional copy. FileTrans deletes the temporary copy after a successful transfer. If you pause the transfer or it fails, keep the copy to resume later or remove it in **Settings → Storage management**. You can also decide whether to remove imports from older versions.
 
-如果来源只提供顺序数据流，在失败记录中选择「兼容发送」并确认后才会复制。它需要约一份额外空间，成功后自动清理本次临时副本。若暂停或失败，可保留副本用于续传，也可在「设置 → 存储管理」手动清理。旧版「导入」副本由用户决定是否清理。
+## Resume transfers and manage older files
 
-## 续传与旧文件
+- Closing the channel disconnects the devices. Have the sender start again with a new passcode and choose the same destination on the receiver. If the manifest matches, FileTrans verifies existing chunks and transfers only missing or damaged ones. Choose in-app storage for interrupted transfers previously saved there.
+- If Android revokes access, select the original folder again. Moving or deleting temporary items can invalidate progress. Android may also remove downloads left unpublished for a long time. Check the destination first, then clear that transfer's progress in **History** and resend.
+- Older downloads stay in place. Export them one batch at a time in **Settings → Storage management**. Exporting temporarily requires room for two copies. FileTrans reads back each exported file and verifies its SHA-256 digest before asking whether to remove the in-app copy. Cancelling, choosing to keep the files, or encountering an error leaves the originals in the app. A failed export can leave partial output in the selected folder.
+- **Storage management** lists the logical sizes of private downloads, legacy imports, and the compatibility cache. Clear temporary data for incomplete transfers separately in **History**. Make sure you no longer need the saved progress first.
 
-- 关闭通道会断开连接。发送方重新发起并设置新口令，接收方选相同的保存位置。清单一致时复核已有分块，只补传缺失或损坏的部分。旧版应用内的中断任务仍需选应用内。
-- 若系统撤销授权，重新选择原文件夹。移动或删除临时项目可能使进度失效。系统也可能清理长期未发布的下载条目。此时先核对目标目录，再在历史记录中清理该次进度并重新发送。
-- 不自动移动旧版接收文件。打开「设置 → 存储管理」，逐批导出。导出时临时需要两份空间。应用回读导出内容并逐文件核对 SHA-256，通过后再询问是否删除应用内副本。取消、失败或保留时，应用内文件仍在。导出失败可能在所选目录留下一部分文件。
-- 「存储管理」列出私有接收目录、旧版导入和兼容发送缓存的逻辑大小。未完成接收的临时数据从历史记录单独清理。清理前确认不再需要对应进度。
+## Test on a physical device without USB
 
-## 无 USB 实机验收
+1. After updating in place, check your history, in-app files, and device name. Use non-sensitive samples and keep your existing data for now.
+2. Send one 256 MiB random file from the computer. Check that the file appears in Downloads and that in-app storage has not grown by another 256 MiB. Send it again under the same name and verify that the original is intact.
+3. Send a folder containing Chinese names, an empty file, and an empty folder. Then send several separate files. Check the folder structure and name conflicts. Select the received items in Android's system picker and send them back to the computer. Follow the [round-trip test](setup-ubuntu.md) to compare the contents.
+4. Close the channel during transfer, restart the phone, and resume with a new passcode. Test both a single download and an authorized folder. Also test rejection, revoked permissions, screen lock, low storage, and clearing one incomplete transfer. Check that other files in the same folder remain unchanged.
+5. Export a non-critical older batch, choose to keep the originals, and check the system copies. Export another batch and remove the in-app copies after verification. Check that the system copies still open.
 
-1. 覆盖安装后先查看旧历史、应用内文件和设备名称。用无敏感内容的样本，暂时保留所有旧数据。
-2. 电脑只发一个 256 MiB 随机文件。确认完成后系统下载目录可见文件，应用内用量没有额外增加约 256 MiB。同名再发一次，检查原文件未被替换。
-3. 发送一个含中文、空文件和空文件夹的目录，再发送多个独立文件。检查目录结构和重名处理。手机从系统选择器直接选中它们发回电脑，比对内容，步骤见[双向互传测试](setup-ubuntu.md)。
-4. 中途关闭通道并重启手机，用新口令恢复。单文件下载和授权文件夹各测一次。再测试拒收、权限撤销、锁屏、剩余空间不足和清理单个未完成任务。核对同目录其他文件保持原样。
-5. 选择一个不重要的旧批次导出，先点保留，核对系统副本。另选一批测试校验后清理，确认系统副本仍可打开。
-
-相关平台行为见 [Android 系统文件选择器](https://developer.android.com/training/data-storage/shared/documents-files)、[ContentResolver](https://developer.android.com/reference/android/content/ContentResolver)、[MediaStore 待发布状态](https://developer.android.com/reference/android/provider/MediaStore.MediaColumns#IS_PENDING) 和 [DocumentsContract 重命名](https://developer.android.com/reference/android/provider/DocumentsContract#renameDocument(android.content.ContentResolver,%20android.net.Uri,%20java.lang.String))。
+For Android platform details, see the [system file picker](https://developer.android.com/training/data-storage/shared/documents-files), [ContentResolver](https://developer.android.com/reference/android/content/ContentResolver), [pending MediaStore items](https://developer.android.com/reference/android/provider/MediaStore.MediaColumns#IS_PENDING), and [renaming documents](https://developer.android.com/reference/android/provider/DocumentsContract#renameDocument(android.content.ContentResolver,%20android.net.Uri,%20java.lang.String)).

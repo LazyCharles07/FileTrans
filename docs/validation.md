@@ -1,66 +1,71 @@
-# 开发与测试记录
+# Transfer protocol and test results
 
-## 连接生命周期
+**English** | [简体中文](validation.zh-CN.md) · [Back to README](../README.md)
 
-通道绑定所选局域网 IPv4 接口上的动态 TCP 端口，通过 _filetrans._tcp.local. 发布。关闭时取消监听、发现、排队任务和已建立的会话。每次开启重新生成 TLS 证书。传输核心通过独立 Tokio 运行时工作，Flutter 每 250 ms 读取一次活动任务，速度以约一秒的增量估算。
+## Connection lifecycle
 
-传输协议版本标记为 FileTrans/1。帧前置 4 字节大端长度。控制结构使用 JSON，分块载荷直接发送字节。所有来自网络的长度均在读取前按消息类型限制。增加不兼容消息时需更换协议标记。
+The channel listens on a dynamic TCP port on the selected LAN IPv4 interface and advertises `_filetrans._tcp.local.`. Closing the channel stops the listener, discovery, queued tasks, and active sessions. Each time the channel opens, FileTrans generates a new TLS certificate. The transfer core runs on its own Tokio runtime. Flutter polls active tasks every 250 ms and estimates speed from roughly one second of progress.
 
-1. 连接端发送版本标记，监听端返回临时证书。客户端使用该证书建立 TLS 1.3 并核对实际证书。此时不能凭设备名或证书确认身份。
-2. 接收方输入口令后，双方使用 spake2 0.4 的 A/B 角色交换消息。TLS exporter 参与派生双向确认密钥，双方验证确认值。认证失败即结束当前请求，同一来源一分钟内累计五次认证失败后临时拒绝。输入口令限时 120 秒。收到有效清单后有 600 秒确认和重新选择保存位置。
-3. 发送方提交包含文件名、大小、分块和完整 BLAKE3 摘要的清单。接收方核对并同意后才分配临时目录。每个分块 4 MiB，最后一块可较小。断点恢复时重新校验现有字节。
-4. 服务器经已认证控制连接发送随机会话令牌和缺失分块索引。从 0.2.1 起，Android 接收端和待传数据不超过 32 MiB 的 Linux 接收端在 Ready 中声明 `inline`。新版发送端在该连接内先写入标记 4，再发送分块编号和数据，等待写入确认 1。全部完成后发送 2，保存回执为 3。写入或发布失败可以返回 0，详细错误仅在本地显示。旧版或较大的 Linux 接收任务使用独立数据连接，绑定相同发送地址、证书与令牌。每条连接周期性发送文件编号、块编号和数据，收到写入确认后继续。传输上限为两项活动任务，每项至多 8 条数据连接，共享 16 个分块缓冲许可，清单及系统缓冲另计。
-5. 接收端在分块收齐后复验完整文件并同步文件内容，最后在本地文件系统重命名、在授权目录发布文档或解除下载文件的待处理标志，发送最终确认。最终回执丢失时请先检查接收端历史与目标目录，避免重复发送。
+The protocol identifier is `FileTrans/1`. Each frame starts with a four-byte big-endian length. Control messages use JSON and chunk payloads use raw bytes. The receiver enforces a length limit for each message type before reading the payload. Incompatible messages require a new protocol identifier.
 
-协议采用 [Rust spake2](https://docs.rs/spake2/0.4.0/spake2/) 和 [TLS exporter](https://www.rfc-editor.org/rfc/rfc9266.html)。当前应用握手需要单独审查，未声称与 RFC 9382 的网络格式互通。任务数据库含本地路径、地址及进度，不含口令和会话令牌。文件数据及临时文件没有应用层静态加密，依靠设备存储与目录权限保护。
+1. The connecting peer sends the protocol identifier. The listener returns a temporary certificate. The client establishes TLS 1.3 and checks the presented certificate against that certificate. At this stage, neither the device name nor the certificate establishes the peer's identity.
+2. Once the receiver enters the passcode, the peers exchange messages using the A and B roles in spake2 0.4. Both use the TLS exporter when deriving directional confirmation keys and verify each other's confirmation values. Failed authentication ends the request. Five failures from the same source in one minute trigger a temporary block. The receiver has 120 seconds to enter the passcode and 600 seconds after receiving a valid manifest to confirm or change the destination.
+3. The sender submits a manifest with filenames, sizes, chunk information, and full-file BLAKE3 digests. The receiver allocates temporary storage only after the user reviews and accepts the manifest. Chunks are 4 MiB each, except for a potentially shorter final chunk. Resuming a transfer revalidates existing bytes.
+4. The server sends a random session token and missing chunk indices over the authenticated control connection. Since 0.2.1, the `Ready` message can advertise `inline` mode. Android receivers use it for all transfers. Linux and Windows receivers use it when at most 32 MiB remains to transfer.
+   - In inline mode, the sender writes marker `4`, the chunk index, and the data on the control connection, then waits for write acknowledgment `1`. After sending all chunks, it sends `2` and expects save confirmation `3`. A write or publication failure can return `0`. Detailed errors stay local.
+   - Older peers and larger desktop transfers use separate data connections bound to the sender's address, certificate, and token. Each connection sends a file index, chunk index, and data, then waits for a write acknowledgment before continuing.
+   - The engine allows two active transfers with up to eight data connections each. They share 16 chunk buffer permits. Manifest and system buffers are accounted for separately.
+5. After all chunks arrive, the receiver verifies the complete files and syncs their contents. It then renames the local output, publishes documents in the authorized folder, or clears the download's pending flag before sending final confirmation. If that confirmation is lost, check the receiver's history and destination before resending to avoid duplicates.
 
-## 系统选择器与连接恢复
+The protocol uses [Rust spake2](https://docs.rs/spake2/0.4.0/spake2/) and the [TLS exporter](https://www.rfc-editor.org/rfc/rfc9266.html). The application handshake still needs independent review. The project makes no claim of wire compatibility with RFC 9382. The task database stores local paths, addresses, and progress. It omits passcodes and session tokens. FileTrans relies on device storage and directory permissions to protect files and temporary data at rest. It adds no application-level encryption at rest.
 
-0.2.2 的双方通过 TLS ALPN 协商 `filetrans/1-picker`。仅在验证通过、已收到清单且尚未确认接收的阶段使用。点击选择目录后，手机通过当前连接发送标记 5 和临时随机凭据，电脑回复 1 后才打开系统选择器。若原连接仍在，直接复用。若被重置，电脑核对原证书后提交 `Resume`，手机按凭据和原 IP 把连接交回同一待确认任务。
+## System picker and connection recovery
 
-用户确认后手机发送 6，收到电脑回复 1 才准备存储。凭据只在内存中存在，确认结束、拒绝、暂停、超时或关闭通道后即失效。已开始传输的任务中断后仍须用新口令发起续传。没有协商该能力的设备沿用原流程。
+Two peers running 0.2.2 negotiate `filetrans/1-picker` using TLS ALPN. This feature applies only after authentication and manifest delivery, while the receiver is still deciding whether to accept. When the user chooses a folder, the phone sends marker `5` and a random temporary credential on the existing connection. It waits for reply `1` from the computer before opening the system picker.
 
-## 验收清单
+If the connection survives, the peers reuse it. If it resets, the computer verifies the original certificate and sends `Resume`. The phone checks the credential and original IP address to attach the connection to the same pending request.
 
-以下项目需要在具备工具链的环境执行。没有实测数据时保留待测状态。
+After the user confirms, the phone sends `6` and waits for the computer to reply with `1` before preparing storage. The credential exists only in memory. It expires when confirmation ends, the user rejects or pauses the request, the request times out, or the channel closes. Once data transfer has started, resuming after an interruption still requires a new passcode. Peers that do not negotiate this feature use the original flow.
 
-| 场景 | 验收要求 | 状态 |
+## Validation checklist
+
+[GitHub Actions for commit `00e211d`](https://github.com/LazyCharles07/FileTrans/actions/runs/52884732184) passed all four jobs for the core, Linux DEB, Android APK, and Windows bundle. The Rust suite passed 22 tests on Linux and 24 on Windows. The checklist also records earlier local tests. Items without measurements remain pending.
+
+| Area | What to verify | Results |
 | --- | --- | --- |
-| Rust 单元与回环测试 | 目录越界、错误口令、不同 TLS 绑定、分块损坏、恢复、清理、排队、中断、完整传输 | 0.2.2 在 Rust 1.101.0 上通过 19 项离线测试。两项 TCP 测试在创建套接字时遇到 EPERM，待在允许回环的主机复测。0.1.0 曾通过这两项 |
-| Flutter 测试 | 模型、导航、排序、搜索、选择清单、拖放触发口令对话框，以及 360、800、960、1280 逻辑像素下的布局 | 0.2.2 离线运行 flutter_tester，6 项模型和 8 项界面测试通过。覆盖手机宽度下的历史打开、目录授权和存储管理，系统通道使用模拟数据 |
-| Linux 构建 | 生成桥接、静态分析、Flutter 发布构建、Rust 动态库和整包启动 | Linux x86_64 发布构建通过。tar.gz 与 deb 解包后文件一致，均通过 Dart 调用 Rust 和初始化临时数据库的检查。用户确认直接运行发布目录成功，截图显示三栏主页、文件列表和已关闭通道。deb 安装后启动及交互待测 |
-| Android 构建 | APK 签名、完整性、目标架构、JNI 与 Flutter 桥接符号 | 0.2.2 测试 APK 最低 API 29，目标 API 36，arm64-v8a 与 x86_64。签名验证、旧证书比对、ZIP 完整性和 16 KiB 对齐检查通过。真机覆盖安装待测 |
-| 设备矩阵 | Linux 双机、手机与电脑双向、平板与手机双向，自动发现及手动地址 | 待测 |
-| 用户确认 | 认证前不显示文件，拒绝或超时不写入目标，关闭后停止监听 | 待测 |
-| 中断 | 关闭通道、断网、杀进程、重启，重新验证后只补齐缺失或损坏块 | 待测 |
-| 文件集合 | 中文、空目录、零字节、深层目录、同名文件、10,000 个小文件 | 待测 |
-| 存储 | 直存、续传、重名、缓存、权限和空间不足 | Rust 文件描述符模拟测试、Kotlin 名称冲突测试及桌面 JVM 的 JNI 跨线程往返通过。系统文档提供方、MediaStore 和空间占用需[真机验证](android-storage.md) |
-| Android 后台 | Android 10–13 前台服务，14 以上用户发起的传输任务，检查锁屏和通知暂停 | 待测 |
-| 性能 | 100 MB、1 GB、10 GB、50 GB 单文件，同一路径测试两个方向 | 待测 |
-| 安全评审 | 独立检查会话认证、数据连接授权、资源上限及本地路径处理 | 待审查 |
+| Rust unit and loopback tests | Path traversal, incorrect passcodes, mismatched TLS bindings, damaged chunks, recovery, cleanup, queues, interruption, and complete transfers | An earlier offline run of 0.2.2 with Rust 1.101.0 passed 19 tests. Two TCP tests encountered `EPERM` during socket creation. Both had passed in 0.1.0 and passed again in CI. |
+| Flutter tests | Models, navigation, sorting, search, selection review, drag-and-drop passcode prompt, and layouts at 360, 800, 960, and 1280 logical pixels | An offline 0.2.2 run with `flutter_tester` passed 6 model and 8 UI tests. Phone layouts covered opening files from history, folder authorization, and storage management with mocked platform channels. |
+| Linux build | Bridge generation, analysis, Flutter release build, Rust shared library, and bundle startup | The Linux x86_64 release build passed. The extracted tar.gz and DEB contents matched. Both passed Dart-to-Rust calls and temporary database initialization. A user confirmed launching the release directory directly. A screenshot showed the three-pane home screen, file list, and closed channel. Startup and interaction after DEB installation remain pending. |
+| Android build | APK signature, integrity, architectures, JNI, and Flutter bridge symbols | The 0.2.2 test APK targets API 36 with a minimum of API 29 and supports arm64-v8a and x86_64. Signature verification, comparison with the previous certificate, ZIP integrity, and 16 KiB alignment passed for the local build. An in-place update on a device remains pending. |
+| Device combinations | Two Linux computers, phone ↔ computer, tablet ↔ phone, automatic discovery, and manual addresses | Pending |
+| User consent | Hide filenames before authentication, leave the destination untouched on rejection or timeout, and stop listening when closed | Pending |
+| Interruptions | Close the channel, disconnect the network, kill the process, and restart. After reauthentication, replace only missing or damaged chunks. | Pending |
+| File sets | Chinese names, empty directories, zero-byte files, deep paths, duplicate names, and 10,000 small files | Pending |
+| Storage | Direct writes, resuming, name conflicts, caches, permissions, and low space | Rust file descriptor simulations, Kotlin name conflict tests, and JNI round trips across threads on a desktop JVM passed. Document providers, MediaStore, and storage usage need [physical device testing](android-storage.md). |
+| Android background transfers | Foreground services on Android 10–13, user-initiated transfer jobs on 14 or later, screen lock, and pausing from notifications | Pending |
+| Performance | Single files of 100 MB, 1 GB, 10 GB, and 50 GB in both directions over the same path | Pending |
+| Security review | Independent review of session authentication, data connection authorization, resource limits, and local path handling | Pending review |
 
-性能测试使用同一网络、设备和方向的 iperf3 数据作基线。分别记录应用扫描、实际分块传输、接收端复验、总耗时、峰值内存和 CPU。在存储与 CPU 不限速时，以分块阶段的有效字节速率达到基线的 85% 为目标。端到端结果另报。测试前后用独立文件摘要工具核对输出。
+Use iperf3 on the same network, devices, and transfer direction as the baseline. Record scanning, chunk transfer, receiver verification, total elapsed time, peak memory, and CPU usage separately. When storage and CPU are not bottlenecks, the target is 85% of baseline throughput during the chunk transfer phase. Report end-to-end results separately. Use an independent digest tool to compare inputs and outputs.
 
-Android 实机验收参考 [用户发起的数据传输任务](https://developer.android.com/develop/background-work/background-tasks/uidt) 和 [系统文档选择器](https://developer.android.com/training/data-storage/shared/documents-files)。系统终止任务后，重新打开应用并进行有口令的续传。
+For Android device testing, see [user-initiated data transfer jobs](https://developer.android.com/develop/background-work/background-tasks/uidt) and the [system document picker](https://developer.android.com/training/data-storage/shared/documents-files). If Android stops a job, reopen the app and resume with a new passcode.
 
-## 0.2.2 构建说明
+## Local offline build of 0.2.2
 
-此环境禁止打开网络套接字，Gradle 守护进程无法建立本地连接。本次 APK 用 Flutter 3.35.7 的 `flutter assemble` 生成两种架构的 AOT，使用 cargo-ndk、Kotlin 2.1、D8、AAPT2、zipalign 和 apksigner 离线编译、组装并签名。复用了上次 Gradle 构建的依赖、合并清单及资源，包名和权限未改，版本号为 4，沿用本机测试证书。没有在手机上运行。常规构建仍走 `scripts/build.sh android`，请使用同一测试密钥。
+The original offline environment blocked network sockets, preventing the Gradle daemon from establishing a local connection. For that APK, `flutter assemble` from Flutter 3.35.7 produced AOT code for both architectures. The build used cargo-ndk, Kotlin 2.1, D8, AAPT2, zipalign, and apksigner to compile, package, and sign offline. It reused dependencies, the merged manifest, and resources from the previous Gradle build. The package name and permissions stayed unchanged. The build used version code 4 and the same local test certificate. It was never run on a phone. Regular builds use `scripts/build.sh android`. Keep the same test key for in-place updates.
 
-核心文档测试通过模拟的本地文件描述符读写，覆盖单文件逐块校验、目录排序与空目录、源文件修改、旧版历史兼容、缓存清理，以及中断后只缺最后 17 字节的场景。它们不能代替手机上的文档权限、文件系统及网络测试。
+The core document tests use local file descriptors to simulate reads and writes. They cover per-chunk verification, directory sorting, empty folders, source modifications, older history records, cache cleanup, and resuming with only the last 17 bytes missing. Document permissions, filesystems, and network behavior still need testing on a phone.
 
+## Transfer regression tests for 0.2.2
 
-## 0.2.2 传输回归测试
+- In-memory TLS tests cut the original stream and force the first reconnection attempt to fail with a connection refusal. They verify the original request and final files when confirmation happens either after reconnection or during recovery. Other cases cover the wrong source address, invalidated credentials after stopping, and older peers without ALPN negotiation. Switching to the system picker and real network behavior still need device tests.
+- Each peer uses a monotonic clock to time the interval from entering the transfer phase to the start of verification. Only successfully transferred bytes in the current session count. Older records without timing data omit average speed. Transfers under 100 ms show only elapsed time and bytes transferred.
+- In-memory TLS tests use real passcode authentication, SQLite, and file I/O. Local file descriptors simulate Android document services. Cases include choosing another folder on the same request when authorization expires, reporting first-chunk write failures to both peers, resuming a single download after restart, and handling older `Ready` messages. The 8,388,677-byte sample at `dist/互传测试/样本` checks file contents, Chinese paths, zero-byte files, and empty folders.
+- The queue test fills both transfer slots and simulates the receiver releasing one after preparation fails. Before the fix, the queued sender timed out. It now acquires the slot.
+- Phone-sized Flutter tests simulate picker errors, pressing Back, expired permissions, reopening the dialog after preparation fails, and switching to in-app storage. Changing the destination still requires explicit confirmation.
+- When an Android background notification job stops, monitoring ends. Scheduler changes while the app is visible leave foreground transfers running. An explicit user stop still pauses them. See [JobService](https://developer.android.com/reference/android/app/job/JobService#onStopJob(android.app.job.JobParameters)) and [JobParameters](https://developer.android.com/reference/android/app/job/JobParameters#STOP_REASON_USER).
 
-- 在内存 TLS 连接中强制切断原传输流，并让首次重连返回连接被拒绝。分别模拟重连后再点确认、恢复中立即点确认，校验原请求和最终文件。另测错误来源、停止后凭据不可用、旧端没有协商 ALPN 时的兼容性。手机系统选择器切换和实际网络仍需真机复测。
-- 两端分别用单调时钟测量进入传输状态至校验前的用时。只累计本次成功分块字节数。旧记录无计时数据时不显示均速，少于 100 毫秒的任务只显示用时和传输量。
-
-- 内存 TLS 测试使用真实口令验证、SQLite 和文件读写，用本地文件描述符模拟 Android 文档服务。包含目录授权失效后同一请求重选、首块写入失败的双方反馈、重启后恢复单文件下载、旧版 Ready 消息兼容。用 `dist/互传测试/样本` 的 8,388,677 字节核对文件内容、中文路径、零字节文件和空目录。
-- 排队测试先占满两个传输名额，再模拟接收端因准备失败归还一个名额。修改前排队发送方超时，修改后它能获得名额。
-- Flutter 测试在手机尺寸下模拟选目录报错、按返回、授权失效、准备失败后再次弹窗和切换到应用内。切换位置后仍需明确确认。
-- Android 后台通知任务停止时会结束监视。应用可见时系统调度变化不会直接暂停所有前台传输，明确的用户停止操作仍会暂停。参见 [JobService](https://developer.android.com/reference/android/app/job/JobService#onStopJob(android.app.job.JobParameters)) 和 [JobParameters](https://developer.android.com/reference/android/app/job/JobParameters#STOP_REASON_USER)。
-
-以下命令使用自动生成的同结构样本。若工作区有上述测试目录，可在命令前设置 `FILETRANS_SAMPLE="$PWD/dist/互传测试/样本"` 复用该目录。
+The following command generates a sample with the same structure. To reuse an existing sample, set `FILETRANS_SAMPLE="$PWD/dist/互传测试/样本"` before running the command.
 
 ```bash
 cargo test --manifest-path core/Cargo.toml network::tests

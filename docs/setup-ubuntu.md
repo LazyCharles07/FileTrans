@@ -1,22 +1,24 @@
-# FileTrans 从安装依赖到双端互传
+# Build FileTrans on Ubuntu and test transfers with Android
 
-适用于 Ubuntu 24.04 x86_64、Bash 和 Android 10 及以上的 64 位设备。文中的通过条件用于复测，实测进展见[验收记录](validation.md)。
+**English** | [简体中文](setup-ubuntu.zh-CN.md) · [Back to README](../README.md)
 
-**已有 APK 时直接看第 7 节。** 手机和平板都使用同一份安装包。只有从源码编译时，才需要在电脑上准备第 5–6 节的 Android 工具链。
+This guide covers Ubuntu 24.04 x86_64, Bash, and 64-bit devices running Android 10 or later. Use the expected results below to repeat the tests. See [test results](validation.md) for what has been verified.
 
-| 目标 | 需要完成的步骤 | 通过标志 |
+**Already have the APK? Skip to section 7.** Phones and tablets use the same package. You only need the Android toolchain in sections 5–6 to build from source.
+
+| Goal | Sections | Expected result |
 | --- | --- | --- |
-| 先验证核心 | 1–2 | Rust 单元测试和回环测试全部通过 |
-| 在电脑上打开软件 | 3–4 | 主窗口启动，默认显示通道已关闭 |
-| 手机或平板安装 | 7 | 在设备上点开 APK 完成安装，应用能启动 |
-| 验证实际可用性 | 8–9 | 双向文件一致，关停、恢复和锁屏行为符合预期 |
-| 测速及分发 | 10–11 | 获得实测结果，检查分发包 |
+| Check the transfer core | 1–2 | All Rust unit and loopback tests pass. |
+| Launch the desktop app | 3–4 | The main window opens with the channel closed. |
+| Install on a phone or tablet | 7 | The APK installs and the app starts. |
+| Test real transfers | 8–9 | Files match in both directions. Closing, resuming, and locking the screen behave as expected. |
+| Benchmark and package | 10–11 | Record measurements and inspect the packages. |
 
-请使用能下载依赖并允许本机回环连接的环境。只在系统包安装等明确标注的位置使用 sudo。
+Use an environment that can download dependencies and allows local loopback connections. Run `sudo` only where shown, such as when installing system packages.
 
-## 1. 确认目录并安装 Ubuntu 依赖
+## 1. Locate the project and install Ubuntu dependencies
 
-以下示例假设项目位于 `$HOME/FileTrans`。首次获取源码时，先安装 Git，再克隆项目。已有源码可跳过此代码块，并按实际路径调整后续的 `cd` 命令。
+The examples assume the project is in `$HOME/FileTrans`. For a fresh checkout, install Git and clone the repository. If you already have the source, skip this block and adjust the later `cd` commands to match your path.
 
 ```bash
 sudo apt-get update
@@ -24,7 +26,7 @@ sudo apt-get install -y git ca-certificates
 git clone https://github.com/LazyCharles07/FileTrans.git "$HOME/FileTrans"
 ```
 
-后续命令默认从项目根目录执行。建议逐个代码块执行，保留第一次出错时的完整日志。
+Run the remaining commands from the repository root. Work through one block at a time and keep the complete log of the first failure.
 
 ```bash
 cd "$HOME/FileTrans"
@@ -37,7 +39,7 @@ mkdir -p .tools/logs
 set -o pipefail
 ```
 
-期望架构为 `x86_64`。Ubuntu 24.04 自带的 Python 3.12 可直接运行检查脚本。若迁移到 Ubuntu 22.04，默认的 Python 3.10 缺少 tomllib，需要用 3.11 或以上版本执行 `scripts/check.py`。
+Check that the architecture is `x86_64`. Ubuntu 24.04 ships with Python 3.12, which can run the checks directly. On Ubuntu 22.04, the default Python 3.10 lacks `tomllib`. Run `scripts/check.py` with Python 3.11 or later.
 
 ```bash
 sudo apt-get update
@@ -49,9 +51,9 @@ pkg-config --modversion gtk+-3.0
 python3 scripts/check.py
 ```
 
-GTK 应输出 3.x 版本号。离线检查应报告 16 个命令、14 个 Android 调用、14 个状态、10 条核心 SQLite 查询及 6 个 Android 存储操作。它能检查接口拼写、数据库语句和部分配置，编译与网络通信由后续步骤验证。
+GTK should report version 3.x. The offline check should report 16 commands, 14 Android calls, 14 states, 10 core SQLite queries, and 6 Android storage operations. It checks interface names, database statements, and selected configuration settings. Later steps cover compilation and network communication.
 
-若想先确认网络，执行以下检查。任何一行失败，都应先根据错误排查 DNS、证书或代理。
+To check connectivity first, run the following commands. If any fail, investigate DNS, certificates, or proxy settings before continuing.
 
 ```bash
 for url in https://static.rust-lang.org/dist/channel-rust-stable.toml \
@@ -66,13 +68,13 @@ import socket
 with socket.socket() as server:
     server.bind(("127.0.0.1", 0))
     server.listen()
-    print("回环监听成功", server.getsockname())
+    print("Listening on loopback", server.getsockname())
 PY
 ```
 
-## 2. 安装 Rust 并单独验证传输核心
+## 2. Install Rust and test the transfer core
 
-如果已有 rustup，跳过下面两行安装命令。安装程序来自 [Rust 官方安装页](https://rust-lang.org/tools/install/)，选择默认 stable 工具链。
+Skip the next two lines if you already have rustup. The installer comes from the [Rust installation page](https://rust-lang.org/tools/install/). Select the default stable toolchain.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o .tools/rustup-init.sh
@@ -88,35 +90,35 @@ cargo --version
 cargo test --manifest-path core/Cargo.toml -- --nocapture 2>&1 | tee .tools/logs/core.log
 ```
 
-0.2.2 的单元测试结果应显示 `21 passed; 0 failed`。若后面还有一组 0 个文档测试，属于正常情况。先验证这一步可以把核心编译错误与 Flutter、Gradle 的问题分开。
+All Rust tests should pass, including the TCP loopback tests. A subsequent run of zero documentation tests is normal. Running these tests first helps isolate core compilation errors from Flutter or Gradle issues.
 
-| 测试名 | 验证内容 |
+| Test | What it checks |
 | --- | --- |
-| `tls13_in_memory` | 内存中建立 TLS 1.3 连接并核对两端通道绑定值 |
-| `both_proofs_are_required` | 正确口令成功，错误口令和不同连接绑定失败 |
-| `loopback_transfer` | 本机两个引擎通过真实 TCP、TLS 传输并核对内容 |
-| `restart_rechecks_existing_parts` | 数据库重开后重新校验分块，只补缺失内容 |
-| `reject_unsafe_names_and_links` | 拒绝非法路径和临时目录符号链接 |
-| `partial_cleanup_is_scoped_to_one_ledger_entry` | 清理未完成数据时保留其他文件 |
-| `close_during_auth_stops_listener_and_never_writes_files` | 验证期间关闭监听，目标文件不落盘 |
-| `queue_reorders_and_cancel_releases_turn` | 队列调整与取消 |
+| `tls13_in_memory` | Establish a TLS 1.3 connection in memory and compare the channel bindings at both ends. |
+| `both_proofs_are_required` | Accept the correct passcode and reject an incorrect passcode or mismatched channel bindings. |
+| `loopback_transfer` | Transfer and verify data between two local engines over TCP and TLS. |
+| `restart_rechecks_existing_parts` | Recheck chunks after reopening the database and transfer only missing data. |
+| `reject_unsafe_names_and_links` | Reject unsafe paths and symbolic links in temporary directories. |
+| `partial_cleanup_is_scoped_to_one_ledger_entry` | Preserve unrelated files when removing partial data. |
+| `close_during_auth_stops_listener_and_never_writes_files` | Stop listening during authentication without writing destination files. |
+| `queue_reorders_and_cancel_releases_turn` | Reorder the queue and release a slot on cancellation. |
 
-单独复现回环测试时可开启 Rust 错误堆栈。
+To run the loopback test on its own with Rust backtraces enabled, use the following command.
 
 ```bash
 RUST_BACKTRACE=1 cargo test --manifest-path core/Cargo.toml loopback_transfer -- --nocapture
 ```
 
-## 3. 安装指定版本的 Flutter 和桥接生成器
+## 3. Install Flutter and the bridge generator
 
-项目与 CI 使用 **Flutter 3.35.7**。已有同版本 SDK 可以跳过克隆，按实际路径调整 FLUTTER_ROOT。Flutter 已包含 Dart。避免对这个 SDK 执行 flutter upgrade，以免生成的模板变化。
+The project and CI use **Flutter 3.35.7**. If you already have that SDK, skip the clone and adjust `FLUTTER_ROOT`. Flutter includes Dart. Avoid running `flutter upgrade` on this SDK so the generated templates stay consistent.
 
 ```bash
 mkdir -p "$HOME/develop"
 git clone --depth 1 --branch 3.35.7 https://github.com/flutter/flutter.git "$HOME/develop/flutter-3.35.7"
 ```
 
-把环境变量保存在项目的 .tools 目录，避免全局切换 Java 或 Flutter。以下命令会写入项目专用的环境文件。若已自定义该文件，请保留自己的路径。
+Store the environment variables in the project's `.tools` directory so you can switch Java and Flutter versions locally. The following block writes a project-specific environment file. Preserve any custom paths if you have already edited that file.
 
 ```bash
 cat > .tools/env-linux.sh <<'ENV'
@@ -133,7 +135,7 @@ flutter doctor -v
 flutter devices
 ```
 
-在图形桌面会话中，Linux toolchain 应正常，设备列表应包含 Linux。暂时没有 Android SDK、Android Studio 或 Chrome 可以继续构建 Linux。安装要求可对照 [Flutter 的 Linux 开发指南](https://docs.flutter.dev/platform-integration/linux/setup) 和 [SDK 归档](https://docs.flutter.dev/install/archive)。
+In a graphical desktop session, the Linux toolchain should pass its checks and Linux should appear in the device list. You can build for Linux without the Android SDK, Android Studio, or Chrome. See the [Flutter Linux setup guide](https://docs.flutter.dev/platform-integration/linux/setup) and [SDK archive](https://docs.flutter.dev/install/archive).
 
 ```bash
 cargo install cargo-expand --locked
@@ -142,9 +144,9 @@ cargo expand --version
 flutter_rust_bridge_codegen --version
 ```
 
-生成器、app/pubspec.yaml 和 core/Cargo.toml 中的 flutter_rust_bridge 必须匹配 2.11.1。安装 Cargo 工具本身需要编译，请等命令正常退出。
+The generator and the `flutter_rust_bridge` dependencies in `app/pubspec.yaml` and `core/Cargo.toml` must all use 2.11.1. Cargo compiles the tools during installation. Wait for both commands to finish.
 
-**以后新开终端**，在进入 Android 阶段之前执行以下三行。
+**In each new terminal**, run these three lines until you reach the Android setup.
 
 ```bash
 cd "$HOME/FileTrans"
@@ -152,15 +154,15 @@ source .tools/env-linux.sh
 set -o pipefail
 ```
 
-## 4. 生成平台工程、测试并启动 Linux
+## 4. Generate platform projects, test, and launch on Linux
 
 ```bash
 scripts/build.sh test 2>&1 | tee .tools/logs/test.log
 ```
 
-脚本会创建 app/linux 和 app/android，同步顶层 android 目录里的 Kotlin 和清单文件，解析 Dart 依赖，生成桥接，执行 Rust 测试、Flutter 分析以及 Flutter 测试。0.2.2 有 6 个模型和存储测试、8 个界面测试，覆盖接收目录授权、任务恢复及多种窗口宽度。首次生成前直接运行 flutter test 可能报找不到 generated 文件。
+The script creates `app/linux` and `app/android`, copies Kotlin sources and the manifest from the top-level `android` directory, resolves Dart dependencies, and generates the bridge. It then runs the Rust tests, Flutter analysis, and Flutter tests. The tests cover models, storage permissions, transfer recovery, and layouts at several window widths. Running `flutter test` before generating the bridge can result in missing files.
 
-若这一步失败，先检查日志中最早的错误。桥接正常生成后，可分别执行以下命令定位问题。
+If the script fails, look for the first error in the log. Once the bridge has been generated, run these checks individually to narrow down the problem.
 
 ```bash
 ls core/src/frb_generated.rs app/lib/generated/api.dart app/lib/generated/frb_generated.dart
@@ -168,7 +170,7 @@ ls core/src/frb_generated.rs app/lib/generated/api.dart app/lib/generated/frb_ge
 (cd app && flutter test --reporter expanded)
 ```
 
-构建 Linux 发布目录。脚本会重复执行前面的测试，日常构建可以直接运行 linux 目标。
+Build the Linux release bundle. This target repeats the tests, so for routine builds you can go straight to `linux`.
 
 ```bash
 scripts/build.sh linux 2>&1 | tee .tools/logs/linux.log
@@ -181,13 +183,13 @@ ldd "$BUNDLE/lib/libfiletrans_core.so"
 "$BUNDLE/filetrans" 2>&1 | tee .tools/logs/desktop.log
 ```
 
-确认窗口能打开，默认通道关闭，文件列表可以切换视图，能访问任务、历史和设置。开启后记录界面显示的 IPv4 地址与端口，再关闭验证状态。启动命令会占用此终端，可另开终端继续。
+Check that the window opens with the channel closed, that you can change file views, and that you can access the queue, history, and settings. Open the channel, record the displayed IPv4 address and port, then close it and check the status. The app occupies this terminal until you exit. Open another terminal to continue.
 
-保留整个 bundle 目录。程序从可执行文件旁边的 lib 目录加载 Rust 动态库，单独复制 filetrans 或直接 flutter run 可能缺库。仅验证 Linux 时无需运行 `scripts/build.sh check`，它也检查 Android 依赖。
+Keep the entire `bundle` directory. The app loads the Rust shared library from `lib` next to the executable. Copying only `filetrans` or using `flutter run` directly can leave the library unavailable. You can skip `scripts/build.sh check` when testing only Linux because it also checks Android dependencies.
 
-## 5. 安装 JDK、Android 命令行工具与 NDK
+## 5. Install the JDK, Android command-line tools, and NDK
 
-电脑上已有的其他 JDK 可以保留。下面用 JDK 17 对齐项目 CI，Android 端可完全通过命令行构建。版本取自 [Flutter 3.35.7 的 Android 配置](https://github.com/flutter/flutter/blob/3.35.7/packages/flutter_tools/lib/src/android/gradle_utils.dart) 和本项目工作流。
+You can keep other JDKs installed. This setup uses JDK 17 to match CI and builds Android entirely from the command line. Versions follow [Flutter 3.35.7's Android configuration](https://github.com/flutter/flutter/blob/3.35.7/packages/flutter_tools/lib/src/android/gradle_utils.dart) and the project workflow.
 
 ```bash
 sudo apt-get install -y openjdk-17-jdk
@@ -203,11 +205,11 @@ java -version
 javac -version
 ```
 
-如果已安装 Android Studio，请先在 SDK Manager 核对 Android SDK Location，按实际值修改 ANDROID_HOME。若已有可用的 sdkmanager，直接跳到安装组件。
+If you use Android Studio, check **Android SDK Location** in SDK Manager and adjust `ANDROID_HOME`. If `sdkmanager` already works, skip to component installation.
 
-1. 打开 [Android 官方下载页](https://developer.android.com/studio#command-tools)，在 Command line tools only 中选择 Linux ZIP。
-2. 将文件保存为 `$HOME/Downloads/commandlinetools-linux.zip`。如果使用了其他位置或原始文件名，修改下面的 ZIP 变量。
-3. 先计算摘要，与下载页列出的 SHA-256 核对一致后再解压。
+1. Open the [Android downloads page](https://developer.android.com/studio#command-tools) and choose the Linux ZIP under **Command line tools only**.
+2. Save it as `$HOME/Downloads/commandlinetools-linux.zip`. Adjust `ZIP` below if you use another location or keep the original filename.
+3. Calculate the SHA-256 digest and compare it with the value on the download page before extracting the archive.
 
 ```bash
 ZIP="$HOME/Downloads/commandlinetools-linux.zip"
@@ -219,7 +221,7 @@ sha256sum "$ZIP"
   set -eu
   dest="$ANDROID_HOME/cmdline-tools/latest"
   if [ -e "$dest" ]; then
-    echo "已存在 $dest，请检查其 bin/sdkmanager，跳过自动解压"
+    echo "$dest already exists. Skipping extraction. Check its bin/sdkmanager."
     exit 1
   fi
   stage=$(mktemp -d)
@@ -232,9 +234,9 @@ sha256sum "$ZIP"
 sdkmanager --version
 ```
 
-正确位置是 `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager`。若中间多了一层 cmdline-tools，请根据 [sdkmanager 官方说明](https://developer.android.com/tools/sdkmanager) 调整目录。
+The expected path is `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager`. If there is an extra `cmdline-tools` directory in the path, follow the [sdkmanager instructions](https://developer.android.com/tools/sdkmanager) to correct the layout.
 
-安装组件时逐项阅读许可。若本机其他 Flutter 项目使用不同 JDK 或 SDK，注意 flutter config 会持久保存当前用户的 Flutter 配置，可先运行 `flutter config --list` 记录旧值。
+Read each license as you install the components. The `flutter config` command saves settings for the current user. If other Flutter projects use a different JDK or SDK, record the previous values with `flutter config --list` first.
 
 ```bash
 sdkmanager --sdk_root="$ANDROID_HOME" --licenses
@@ -247,7 +249,7 @@ rustup target add aarch64-linux-android x86_64-linux-android
 cargo install cargo-ndk --version 4.1.2 --locked
 ```
 
-校验安装。minSdk 29 对应 Android 10，编译 SDK 为 36，两者用途不同。项目只构建 arm64-v8a 和 x86_64。
+Verify the installation. The minimum SDK is API 29 (Android 10) and the compile SDK is API 36. The project builds for `arm64-v8a` and `x86_64` only.
 
 ```bash
 cargo ndk --version
@@ -257,7 +259,7 @@ ls "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
 scripts/build.sh check
 ```
 
-确认 Flutter doctor 识别 Android toolchain、正确的 SDK 路径和 JDK。若提示许可未完成，再运行 `flutter doctor --android-licenses`。以后新开终端只需执行以下命令即可同时加载两端环境。
+Check that `flutter doctor` recognizes the Android toolchain, SDK path, and JDK. If licenses are outstanding, run `flutter doctor --android-licenses`. In new terminals, load both desktop and Android settings with these commands.
 
 ```bash
 cd "$HOME/FileTrans"
@@ -265,13 +267,13 @@ source .tools/env-android.sh
 set -o pipefail
 ```
 
-## 6. 编译 APK 并检查内容
+## 6. Build and inspect the APK
 
 ```bash
 scripts/build.sh android 2>&1 | tee .tools/logs/android.log
 ```
 
-先运行 Cargo 的 NDK 交叉编译，再由 Gradle 打包。编译时手机无需连接。首次运行会下载 Gradle 与 Maven 依赖。脚本正常退出后，核对测试 APK 及两份动态库。
+The script cross-compiles the Rust core with Cargo and the NDK, then packages the APK with Gradle. You can leave the phone disconnected. The first build downloads Gradle and Maven dependencies. When the script finishes, check the APK and both shared libraries.
 
 ```bash
 ls -lh dist/FileTrans-test.apk
@@ -279,37 +281,37 @@ unzip -Z1 dist/FileTrans-test.apk | grep -E '^lib/(arm64-v8a|x86_64)/libfiletran
 "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/FileTrans-test.apk
 ```
 
-应出现两条库路径，签名检查应成功。此 APK 使用模板的测试签名，只供本地试用。换电脑签名可能不同，发布前需单独配置发行密钥。
+You should see two library paths and a successful signature check. This APK uses the template's test signing key for local testing. Different computers may produce different signatures. Configure a dedicated release key before production distribution.
 
-## 7. 在手机或平板上安装 APK
+## 7. Install the APK on a phone or tablet
 
-使用电脑上的 `dist/FileTrans-test.apk`。适用于 Android 10 及以上、支持 `arm64-v8a` 或 `x86_64` 的系统。已有安装包可直接复制并安装，无需开启开发者选项或 USB 调试。
+Use `dist/FileTrans-test.apk` from your computer on Android 10 or later with `arm64-v8a` or `x86_64` support. You can copy and install an existing APK without enabling developer options or USB debugging.
 
-1. 将 APK 复制到设备的“下载”目录，用文件管理器点开，或使用下方临时下载功能。
-2. 核对应用名称为 FileTrans，点击“安装”。如果系统要求授权，仅对打开该包的文件管理器或浏览器允许安装，安装完成后可关闭该权限。参见 [Android 官方安装说明](https://developer.android.com/distribute/marketing-tools/alternative-distribution?hl=zh-cn#unknown-sources)。如设备策略限制安装，请联系设备管理员。
-3. 打开应用，确认主页显示“通道已关闭”。允许通知后便于查看后台传输进度。两端连入同一局域网，按第 8 节测试。
-4. 后续升级时，在设备上打开同一签名的新 APK，按提示更新。请勿直接卸载，卸载会清除应用内文件和续传记录。安装失败时记录系统提示、手机型号和 Android 版本，截图前遮盖个人信息。
+1. Copy the APK to Downloads and open it in a file manager, or use the temporary download option below.
+2. Check that the app name is FileTrans and tap **Install**. If prompted, grant installation permission only to the file manager or browser opening the APK. You can revoke it afterwards. See [Android installation instructions](https://developer.android.com/distribute/marketing-tools/alternative-distribution?hl=en#unknown-sources). If device policy blocks installation, contact your administrator.
+3. Open FileTrans and check that the home screen shows the channel is closed. Allow notifications to see transfer progress in the background. Connect both devices to the same LAN and continue to section 8.
+4. To upgrade, open a newer APK signed with the same key and follow the update prompt. Avoid uninstalling the app because this removes in-app files and resume records. If installation fails, record the system message, device model, and Android version. Hide personal details before taking screenshots.
 
-### 可选的局域网下载
+### Optional download over the LAN
 
-在可信家庭网络上，让手机与电脑连接同一 IPv4 子网，在电脑终端执行以下命令。
+On a trusted home network, connect the phone and computer to the same IPv4 subnet. Run these commands on the computer.
 
 ```bash
 cd "$HOME/FileTrans"
 ./scripts/install-android.sh --share
 ```
 
-多网卡时选择和手机同网段的网卡。用手机相机扫描终端二维码，或在浏览器输入终端显示的完整地址。二维码由电脑本地的 OpenCV 生成，未安装对应 Python 模块时仍可使用地址。
+If you have multiple adapters, choose the one on the phone's subnet. Scan the terminal QR code with the phone camera or enter the full address in a browser. The computer generates the QR code locally with OpenCV. The address still works if the Python module is unavailable.
 
-该命令只临时提供当前 APK 的副本，不列出其他文件。下载使用未加密的 HTTP，链接含随机路径，请勿转发。下载完成后按 Ctrl+C 停止，或等待 10 分钟自动关闭。不要在公共网络使用。若网络隔离、浏览器或防火墙阻止下载，可改用蓝牙等方式复制原始 APK。仅运行 `./scripts/install-android.sh` 可查看文件路径和 SHA-256，不开启分享。
+The command temporarily serves a copy of the current APK without listing other files. It uses unencrypted HTTP and a random URL path. Keep the link private and avoid public networks. Press **Ctrl+C** after downloading, or wait for the server to stop automatically after 10 minutes. If client isolation, the browser, or a firewall blocks the download, copy the original APK another way, such as Bluetooth. Running `./scripts/install-android.sh` without arguments shows the path and SHA-256 without starting the server.
 
-## 8. 双向互传与文件一致性
+## 8. Test transfers in both directions and compare files
 
-先用不含隐私的样本。电脑可通过网线接路由器，手机连同一局域网 Wi-Fi。当前双方都要位于所选接口的同一私有 IPv4 子网，避免访客 Wi-Fi 和客户端隔离。首次测试优先用普通家庭局域网。
+Start with non-sensitive samples. The computer can use Ethernet while the phone uses Wi-Fi on the same LAN. The selected interfaces must be on the same private IPv4 subnet. For the first test, use a home network without guest Wi-Fi or client isolation.
 
-### 制作样本
+### Create a sample folder
 
-以下脚本只在新建的随机目录中写入数据。保存输出路径，后续比对命令在同一个终端执行。8 MiB 加 37 字节用于覆盖两个完整分块及一个不足 4 MiB 的尾块。
+The script writes only inside a new, randomly named directory. Save the printed path and run the comparison commands in the same terminal. The Chinese filenames and spaces deliberately test Unicode paths. An 8 MiB payload plus 37 bytes covers two full chunks and a short final chunk.
 
 ```bash
 CASE=$(mktemp -d "$HOME/FileTrans-test-XXXXXXXX")
@@ -322,94 +324,96 @@ echo "$CASE"
 cat "$CASE/expected.sha256"
 ```
 
-### 电脑发到手机
+### Send from the computer to the phone
 
-先从两端「设置」底部核对版本 0.2.2。若电脑仍在运行旧程序，先退出再从新版 bundle 启动。首次排查可先单独发送 `样本/子目录/hello world.txt`，核对手机下载目录。再发整个目录，打开手机系统选择器，选好自定义文件夹回到应用，等待 5 秒，确认电脑仍在等待，然后点「确认接收」。再测试从选择器取消并重选。若提示目录失败，保留当前请求，按提示重新授权或改选「应用内接收」，再确认。
+Check for 0.2.2 at the bottom of **Settings** on both devices. If the old desktop process is still running, quit it and start the new bundle. For a quick check, send `样本/子目录/hello world.txt` by itself and look in Downloads on the phone.
 
-1. 双方开启通道，有多个网络接口时选择路由器所在网段。先确认能自动发现设备。若没有自动发现，记录后再用手动地址测试，两种结果分开记录。
-2. 在电脑进入上面输出的测试目录，勾选整个「样本」文件夹。拖到手机设备卡片，或点击「发送文件」选择设备。
-3. 设置一次性口令，当前支持 6–64 位英文字母或数字。手机在输入口令前应只显示请求来源。双方完成验证后，手机再核对清单并确认接收。输入口令限时 120 秒。收到清单后有 10 分钟确认和重选接收位置。
-4. 点「选择文件夹」，在系统选择器中创建或选中 `Documents/FileTrans` 并授权。返回后点「确认接收」。等两端显示「已完成」，在系统文件管理器中直接检查 `Documents/FileTrans/样本` 的中文名、空目录和零字节文件。再单独发送一个文件，检查 `Download/FileTrans`。详见[存储验收](android-storage.md)。
+When sending the entire folder, use the system picker to select a custom destination. Return to the app, wait five seconds, and check that the computer is still waiting before tapping **Confirm receipt**. Also try cancelling the picker and selecting again. If the folder fails, keep the request open, grant access again or choose **Receive in app**, then confirm.
 
-### 手机发回电脑
+1. Open both channels. On devices with multiple network interfaces, choose the router's subnet. Test automatic discovery first. If it fails, record the result, then test the manual address separately.
+2. On the computer, open the test directory printed above and select the entire `样本` folder. Drag it onto the phone's device card, or click **Send files** and select the device.
+3. Set a one-time passcode of 6–64 English letters or digits. Before passcode entry, the phone should show only the source of the request. After authentication, review the file list on the phone. You have 120 seconds to enter the passcode and 10 minutes after receiving the manifest to choose a destination and confirm.
+4. Tap **Choose folder**, create or select `Documents/FileTrans` in the system picker, and grant access. Return to the app and tap **Confirm receipt**. When both devices show **Completed**, use the system file manager to inspect the Chinese names, empty folder, and zero-byte file in `Documents/FileTrans/样本`. Then send a single file and check `Download/FileTrans`. See the [Android storage tests](android-storage.md).
 
-1. 手机点右上角加号，选择「选择文件夹」，在系统选择器中选中刚收到的「样本」文件夹。点底部「已选择」核对清单。
-2. 选择电脑或手动输入电脑当前显示的 IP 和端口，设一个新口令。电脑验证后把接收位置设为上面的「返回」文件夹。
-3. 在电脑执行以下命令。它假定「返回」里只有刚刚收到的一批。如已多次传输，请手动将 RECEIVED 设为对应批次里「样本」的完整路径。
+### Send back to the computer
+
+1. On the phone, tap **+** at the top right and choose **Select folder**. Use the system picker to select the `样本` folder you just received. Tap **Selected** at the bottom to review the list.
+2. Select the computer or enter its current IP address and port manually. Set a new passcode. After authentication, choose the `返回` folder created above as the destination on the computer.
+3. Run the following commands on the computer. They assume `返回` contains only the latest batch. If you have transferred several batches, set `RECEIVED` manually to the full path of `样本` in the correct batch.
 
 ```bash
 RECEIVED=$(find "$CASE/返回" -mindepth 2 -maxdepth 2 -type d -name '样本' -print -quit)
 (
   set -eu
-  test -n "$RECEIVED" || { echo "没有找到返回的样本目录"; exit 1; }
+  test -n "$RECEIVED" || { echo "Returned sample folder not found"; exit 1; }
   cd "$RECEIVED"
   sha256sum --check "$CASE/expected.sha256"
-  test -d '空目录' || { echo '缺少空目录'; exit 1; }
+  test -d '空目录' || { echo 'Missing empty folder'; exit 1; }
   test ! -s '零字节.bin'
   diff -qr "$CASE/样本" "$RECEIVED"
-  echo '文件内容和目录结构一致'
+  echo 'File contents and directory structure match'
 )
 ```
 
-应有三个摘要检查成功，diff 无差异，最后出现「文件内容和目录结构一致」。如果查不到目录，先用历史记录里的「打开文件夹」核对实际路径。随后用系统分享、系统文件夹直读和手机到平板的方式分别再测一次。
+All three checksums should pass, `diff` should report no differences, and the last line should read `File contents and directory structure match`. If the directory is missing, use **Open folder** in **History** to check the actual path. Repeat the test using system sharing, direct reads from a system folder, and a phone-to-tablet transfer.
 
-## 9. 中断、重启、拒绝和锁屏
+## 9. Test interruptions, restarts, rejection, and screen lock
 
-在电脑生成有真实内容的大文件。建议先用 256 MiB，手机空间充足时再扩大。使用随机数据可以避免全零文件掩盖稀疏文件续传问题。
+Generate a large file on the computer. Start with 256 MiB and increase the size if the phone has enough space. Random data helps expose sparse-file resume problems that an all-zero file can hide.
 
 ```bash
 dd if=/dev/urandom of="$CASE/resume.bin" bs=1M count=256 status=progress
 sha256sum "$CASE/resume.bin"
 ```
 
-- **验证拒绝**。故意输错一次口令，双方应显示失败，接收端不出现清单或最终文件。重新发起并正确输入，在清单阶段点拒绝，确认仍无最终文件。连续多次错误可能触发一分钟冷却。
-- **关闭通道**。在发送方设置中将速度限制为 2 MiB/s。发送 resume.bin，等进度达到约 30% 后关闭任一端通道。双方应停止传输，不发布未完成文件。对端可能显示连接失败。本机历史页应保留任务。不要点「清理临时文件」。
-- **重新验证并续传**。重新打开双方通道。发送方在历史记录点「重新连接并续传」，重新选择设备并输入新口令。接收方选择上次相同目录。检查进度完成本地校验后回到接近中断位置，允许一个或多个在途分块的差异。等进度完成，再把文件传回电脑核对 SHA-256。
-- **跨重启**。重新开始一次大文件测试，中途关闭应用并重启设备，保留应用数据。重新打开后通道应默认关闭。重复以上步骤，确保能够再次恢复。临时目录与整批清单关联，文件、批次顺序或目标目录变化均可能导致新任务。
-- **锁屏**。分别让 Android 作为发送端和接收端。双方确认后锁屏 60 秒，观察通知和电脑进度，再解锁检查完成状态。若系统停止任务，记录设备型号、Android 版本及电源策略，再单独检查续传。锁屏不中断和中断后可恢复是两项独立指标。
-- **其他异常**。检查暂停、取消、队列移到队首、同名批次、空目录、文件读权限和目标空间不足。空间不足测试用受限测试目录，避免写满系统盘。结束时把发送限速改回「不限速」。
+- **Rejection** — Enter an incorrect passcode once. Both devices should report failure. The receiver should see neither the manifest nor a final file. Start again with the correct passcode and reject the transfer after reviewing the manifest. Verify that no final file appears. Repeated failures may trigger a one-minute cooldown.
+- **Channel closure** — Limit the sender to 2 MiB/s in **Settings**. Send `resume.bin` and close either channel at about 30% progress. Both devices should stop transferring without publishing an incomplete file. The peer may report a connection failure. The local history should retain the task. Leave the temporary files intact.
+- **Reauthentication and resume** — Reopen both channels. On the sender, choose **Reconnect and resume** in **History**, select the device again, and set a new passcode. Choose the original destination on the receiver. After local verification, progress should return close to the interruption point. Allow for chunks that were in flight. Once complete, send the file back and compare SHA-256 digests.
+- **Restart** — Start another large transfer. Close the app midway and restart the device without clearing app data. The channel should be closed when you reopen FileTrans. Repeat the resume steps. The temporary directory is tied to the full manifest. Changes to files, batch order, or destination can create a new task.
+- **Screen lock** — Test Android as both sender and receiver. After confirmation, lock the screen for 60 seconds. Watch notifications and desktop progress, then unlock and check completion. If the system stops the task, record the device model, Android version, and power policy. Test whether it resumes separately from whether it continues while locked.
+- **Other cases** — Check pause, cancellation, moving a task to the front of the queue, duplicate batch names, empty folders, read permissions, and low destination space. Use a quota-limited test folder to avoid filling the system disk. Restore the sender's speed limit to **Unlimited** when finished.
 
-仅凭进度条不能证明实际节约的网络流量。可在无其他传输的条件下，于发送方 Linux 用 `ip -s link show dev 网卡名` 分别记录续传前后的 TX 字节数，与剩余文件大小进行量级对比。网卡统计包含其他应用和协议开销。
+The progress bar alone cannot measure network savings. With other transfers stopped, run `ip -s link show dev <interface>` on the Linux sender before and after resuming, replacing `<interface>` with the adapter name. Compare the increase in TX bytes with the remaining file size. Interface counters also include other applications and protocol overhead.
 
-## 10. 测量速度
+## 10. Measure throughput
 
-先把验证文件正确性放在性能之前。分别测上传和下载，尽量保持相同设备、路由器、摆放位置和 Wi-Fi 条件。如果没有在 Android 设备上安装可信的 iperf3 客户端，可以先记录应用速度，不给出基线百分比。
+Verify file integrity first. Test both directions using the same devices, router, placement, and Wi-Fi conditions. If a trusted iperf3 client is unavailable on Android, record the app's speed and leave the baseline percentage blank.
 
-Linux 端可安装 iperf3。若安装时询问是否常驻启动，临时测试可选择否。下面假设电脑作为服务端，在可信测试网络使用电脑实际的局域网地址，单次测试结束自动退出。
+Install iperf3 on Linux. If asked whether to run it as a service, you can decline for a temporary test. On a trusted test network, start a one-shot server bound to the computer's LAN address.
 
 ```bash
 sudo apt-get install -y iperf3
 ip -br -4 addr
-read -r -p '输入这台电脑实际的局域网 IPv4 地址 ' LAN_IP
+read -r -p 'Enter the LAN IPv4 address of this computer ' LAN_IP
 iperf3 -s -1 -B "$LAN_IP"
 ```
 
-在另一台设备的 iperf3 客户端使用电脑的地址。以下示例 IP 需替换，两个方向每次测试前都要在电脑重新启动一次上述服务端。图形客户端选择相同参数即可。
+On the other device, replace the example IP address with the computer's address. Restart the server before each run in either direction. For a graphical client, use the same parameters.
 
 ```bash
 iperf3 -c 192.168.1.20 -t 20 -P 4
 iperf3 -c 192.168.1.20 -t 20 -P 4 -R
 ```
 
-第一条测另一台设备发到电脑，第二条测电脑发到另一台设备。每个方向测三次，取接收端汇总带宽的中位数。再用 FileTrans 测同方向 1 GiB 文件，分别计时扫描、数据传输、最终复验和总耗时。足够空闲空间下再扩展到更大文件及一万个小文件。
+The first command sends data to the computer. The second sends data from the computer. Run each direction three times and take the median of the receiver's reported aggregate bandwidth. Transfer a 1 GiB file with FileTrans in each direction and record scanning, data transfer, final verification, and total time separately. With enough free space, repeat with larger files and 10,000 small files.
 
 ```bash
 dd if=/dev/urandom of="$CASE/speed-1GiB.bin" bs=1M count=1024 status=progress
 ```
 
-- 分块阶段有效 Mbps = 文件字节数 × 8 ÷ 传输秒数 ÷ 1,000,000。测速使用完整新任务，续传需要另算实际发送字节数。
-- 基线利用率 = 分块阶段有效 Mbps ÷ iperf3 同方向 Mbps × 100%。应用显示的 MiB/s 乘 8.388608 才是 Mbps。
-- 例如 1 GiB 传输用时 20 秒，约 429.5 Mbps。基线为 500 Mbps 时利用率约 85.9%。这是计算示例，85% 是项目目标，尚无实测结论。
+- Effective throughput in Mbps = file size in bytes × 8 ÷ transfer time in seconds ÷ 1,000,000. Use a fresh transfer. For a resumed transfer, count only bytes sent during that session.
+- Baseline utilization = effective throughput in Mbps ÷ iperf3 Mbps in the same direction × 100%. Multiply the app's MiB/s by 8.388608 to convert to Mbps.
+- A 1 GiB transfer in 20 seconds averages about 429.5 Mbps, or 85.9% of a 500 Mbps baseline. These numbers illustrate the calculation. The project targets 85% utilization. Measurements are pending.
 
-| 设备与方向 | 文件大小 | 基线 Mbps | 扫描秒 | 传输秒 | 复验秒 | 总秒 | 利用率 | 摘要一致 |
+| Direction | File size | Baseline Mbps | Scan (s) | Transfer (s) | Verify (s) | Total (s) | Utilization | Digests match |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Linux → 手机 | | | | | | | | |
-| 手机 → Linux | | | | | | | | |
-| 手机 → 平板 | | | | | | | | |
+| Linux → phone | | | | | | | | |
+| Phone → Linux | | | | | | | | |
+| Phone → tablet | | | | | | | | |
 
-## 11. 可选打包与故障定位
+## 11. Optional packaging and troubleshooting
 
-Linux 压缩包已经由 linux 目标生成。需要 deb 时执行以下命令，先查看包信息，不必立刻安装。
+The `linux` target already creates the Linux archive. To build a Debian package and inspect it before installation, run these commands.
 
 ```bash
 scripts/build.sh deb
@@ -417,7 +421,7 @@ dpkg-deb --info dist/FileTrans-amd64.deb
 dpkg-deb --contents dist/FileTrans-amd64.deb | grep -E 'filetrans_core.so|/bin/filetrans'
 ```
 
-需要 AppImage 时，从 [appimagetool 官方发布页](https://github.com/AppImage/appimagetool/releases) 下载 Linux x86_64 工具，核实来源后保存为下面的文件名。目标机器仍需 GTK 3。若要兼容 Ubuntu 22.04，建议在 22.04 构建并实测。
+For an AppImage, download the Linux x86_64 tool from the [appimagetool releases](https://github.com/AppImage/appimagetool/releases), verify its source, and save it with the filename below. The target computer still needs GTK 3. For Ubuntu 22.04 compatibility, build and test on 22.04.
 
 ```bash
 mkdir -p "$HOME/.local/bin"
@@ -427,19 +431,19 @@ appimagetool --version
 scripts/build.sh appimage
 ```
 
-| 症状 | 优先排查 |
+| Symptom | What to check first |
 | --- | --- |
-| 找不到 cargo、flutter、sdkmanager | 新终端先进入项目根目录，再 source 对应环境文件。用 `type -a flutter cargo java sdkmanager` 核实优先级 |
-| 域名解析失败、下载超时 | 回到第 1 步确认网络，再分别检查 Cargo、Pub、Git 和 Gradle 的代理配置。保留证书校验 |
-| 回环测试报 Operation not permitted | 在允许本机 TCP 监听的终端重跑回环检查。仅有编译器不能解决网络权限问题 |
-| 报模板不匹配或找不到 build.gradle.kts | 核对 Flutter 3.35.7 和首次创建日志。若旧模板已存在，先备份 app/android、app/linux 中的本地改动，再将它们移出 app，重新执行 test。保留顶层 android |
-| 生成桥接时报 compute_mod_from_rust_path 和 prefix not found | 使用当前 app/flutter_rust_bridge.yaml。保留 rust_root，省略 rust_output，让生成器从规范化后的 crate 根目录推导输出路径，再运行构建脚本 |
-| 找不到 libclang 或 GTK | 核对 libclang-dev、libgtk-3-dev、pkg-config 与 clang 是否安装 |
-| 找不到生成的 Dart 文件 | 查看 test 日志中首次报错，再执行 `(cd app && flutter pub get && flutter_rust_bridge_codegen generate)` |
-| 无法加载 Rust 动态库 | 按第 4 或 6 步检查库与 ABI。若曾自定义 CARGO_TARGET_DIR，当前脚本假设输出位于 core/target，可在当前终端 `unset CARGO_TARGET_DIR` 后重建 |
-| Gradle 或 NDK 失败 | 确认 `flutter doctor -v`、`java -version`、`(cd app/android && ./gradlew --version)` 中的 JDK，核对 NDK 版本与 Rust Android targets |
-| 手机提示签名冲突 | 使用原签名重新构建，或先导出重要文件再考虑卸载。卸载会清除应用私有文件和续传记录 |
-| 能手动连接但无法发现 | 检查 Wi-Fi 多播、mDNS 的 UDP 5353、网络接口与手机权限 |
-| 手动连接也超时 | 重新核对当前地址和动态 TCP 端口，检查访客网络隔离、VPN 与防火墙。Linux 可用 `ss -ltnp` 检查监听，仅针对可信局域网放行所需端口 |
+| `cargo`, `flutter`, or `sdkmanager` missing | In a new terminal, enter the repository root and source the relevant environment file. Check command precedence with `type -a flutter cargo java sdkmanager`. |
+| DNS failure or download timeout | Repeat the network checks in section 1. Check proxy settings for Cargo, Pub, Git, and Gradle individually. Keep certificate verification enabled. |
+| Loopback test reports `Operation not permitted` | Repeat the loopback check in an environment that permits local TCP listeners. Installing a compiler alone cannot grant network permissions. |
+| Template mismatch or missing `build.gradle.kts` | Verify Flutter 3.35.7 and check the initial generation log. If older templates exist, back up local edits in `app/android` and `app/linux`, move those directories outside `app`, then rerun the `test` target. Keep the top-level `android` directory. |
+| Bridge generation reports `compute_mod_from_rust_path` and `prefix not found` | Use the current `app/flutter_rust_bridge.yaml`. Keep `rust_root` and omit `rust_output` so the generator infers the output path from the canonical crate root. Rerun the build script. |
+| Missing libclang or GTK | Check that `libclang-dev`, `libgtk-3-dev`, `pkg-config`, and `clang` are installed. |
+| Missing generated Dart files | Find the first error in the test log, then run `(cd app && flutter pub get && flutter_rust_bridge_codegen generate)`. |
+| Rust shared library fails to load | Check the libraries and ABI in section 4 or 6. The script expects `core/target`. If you customized `CARGO_TARGET_DIR`, run `unset CARGO_TARGET_DIR` in the current terminal and rebuild. |
+| Gradle or NDK failure | Compare the JDKs reported by `flutter doctor -v`, `java -version`, and `(cd app/android && ./gradlew --version)`. Check the NDK version and Rust Android targets. |
+| Android reports a signature conflict | Rebuild with the original signing key. Export important files before considering uninstalling, which removes private files and resume records. |
+| Manual connections work but discovery fails | Check Wi-Fi multicast, mDNS on UDP 5353, network interfaces, and phone permissions. |
+| Manual connections also time out | Recheck the current address and dynamic TCP port. Check guest network isolation, VPN, and firewall settings. On Linux, inspect listeners with `ss -ltnp`. Allow the required ports only on trusted LANs. |
 
-排查问题时请在本地保留失败命令、系统与工具版本及 `.tools/logs` 中的对应日志。提交问题时仅粘贴错误附近的必要内容，先遮盖口令、令牌、设备名和个人路径。测试记录还可参照[验收清单](validation.md)。首次成功解析后保留 core/Cargo.lock 与 app/pubspec.lock，方便复现。
+Keep the failing command, OS and tool versions, and relevant logs from `.tools/logs` locally. When filing an issue, include only the necessary lines around the error. Redact passcodes, tokens, device names, and personal paths. See the [validation checklist](validation.md) for additional tests. Keep `core/Cargo.lock` and `app/pubspec.lock` after dependency resolution to reproduce the build.
