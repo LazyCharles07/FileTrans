@@ -133,7 +133,7 @@ fn run_transfer(scenario: Scenario) -> Result<()> {
         let listener = wire::Listener::new()?;
         let (a1, mut bridge1) = tokio::io::duplex(65536);
         let (mut bridge2, b1) = tokio::io::duplex(65536);
-        let proxy =
+        let mut proxy =
             tokio::spawn(
                 async move { tokio::io::copy_bidirectional(&mut bridge1, &mut bridge2).await },
             );
@@ -144,6 +144,7 @@ fn run_transfer(scenario: Scenario) -> Result<()> {
         );
         let attempts = AtomicUsize::new(0);
         let connected = Arc::new(AtomicUsize::new(0));
+        let reconnected = Arc::new(tokio::sync::Notify::new());
         let reconnect = || async {
             ensure!(picker, "unexpected reconnect");
             if attempts.fetch_add(1, Ordering::Relaxed) == 0 {
@@ -152,6 +153,7 @@ fn run_transfer(scenario: Scenario) -> Result<()> {
             let (c, d) = tokio::io::duplex(65536);
             let (client, mut server) = listener.test_pair(c, d).await?;
             let (b, connected) = (b.clone(), connected.clone());
+            let reconnected = reconnected.clone();
             tokio::spawn(async move {
                 let Hello::Resume(key) = parse(&mut server, 256).await.unwrap() else {
                     panic!()
@@ -161,6 +163,7 @@ fn run_transfer(scenario: Scenario) -> Result<()> {
                     .contains(&key));
                 picker::reconnect(&b, local.into(), &key, Box::new(server)).await;
                 connected.fetch_add(1, Ordering::Relaxed);
+                reconnected.notify_one();
             });
             Ok(Box::new(client) as picker::Control)
         };
@@ -193,12 +196,15 @@ fn run_transfer(scenario: Scenario) -> Result<()> {
                         assert_eq!(b.pending.lock().len(), 1);
                     }
                     if attempt == 0 {
-                        // The system kills the transport just as the chooser returns.
+                        // abort() only requests cancellation. Wait for both proxy
+                        // endpoints to drop so the resume probe cannot race through
+                        // the old connection and lose its ACK during teardown.
                         proxy.abort();
-                        while scenario == Scenario::PickerDisconnected
-                            && connected.load(Ordering::Relaxed) == 0
-                        {
-                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        assert!((&mut proxy).await.unwrap_err().is_cancelled());
+                        if scenario == Scenario::PickerDisconnected {
+                            reconnected.notified().await;
+                        } else {
+                            assert_eq!(connected.load(Ordering::Relaxed), 0);
                         }
                         assert_eq!(b.jobs.lock()[&id].rec.status, "confirm");
                         assert!(!root.join("pending").exists());
