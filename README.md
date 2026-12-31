@@ -2,24 +2,24 @@
 
 # FileTrans
 
-在 Android 手机、平板和 Windows、Linux 电脑之间，通过同一局域网直接传送文件和文件夹。发送方设置一次性口令，接收方验证口令、核对清单并确认保存位置。关闭通道可中断传输，重新连接后可用新口令续传。
+在 Android、Windows 和 Linux 设备之间通过局域网直传文件和文件夹，支持一次性口令、加密传输和断点续传。
+
+## 下载与安装 · v0.2.2 公开测试版
+
+| 平台 | 直接下载 | 安装或启动 |
+| --- | --- | --- |
+| Windows 10/11 x64 | [下载 ZIP](https://github.com/LazyCharles07/FileTrans/releases/download/v0.2.2/FileTrans-windows-x86_64.zip) | 完整解压后运行 `filetrans.exe` |
+| Android 10 及以上，arm64 或 x86_64 | [下载 APK](https://github.com/LazyCharles07/FileTrans/releases/download/v0.2.2/FileTrans-test.apk) | 在手机或平板上用文件管理器打开安装，无需 USB 调试 |
+| Ubuntu x86_64 | [下载 DEB](https://github.com/LazyCharles07/FileTrans/releases/download/v0.2.2/FileTrans-amd64.deb) | 在下载目录执行 `sudo apt install ./FileTrans-amd64.deb` |
+| 其他 Linux x86_64，需 GTK 3 | [下载 TAR.GZ](https://github.com/LazyCharles07/FileTrans/releases/download/v0.2.2/FileTrans-linux-x86_64.tar.gz) | 完整解压后运行 `filetrans` |
+
+[发布说明](https://github.com/LazyCharles07/FileTrans/releases/tag/v0.2.2) · [SHA-256 校验文件](https://github.com/LazyCharles07/FileTrans/releases/download/v0.2.2/SHA256SUMS.txt) · [所有版本](https://github.com/LazyCharles07/FileTrans/releases)
+
+请在两端的「设置」底部核对版本。真机存储、后台传输和安全评审仍待完成，请先用非敏感样本验证。
+
+**Android 升级前请备份数据。** 覆盖安装需要相同签名，不同电脑或不同 CI 运行生成的测试签名可能不同。请保留原安装，升级前先阅读[存储说明](docs/android-storage.md)。
 
 [Windows 构建与试用](docs/setup-windows.md) · [Ubuntu 构建与安装](docs/setup-ubuntu.md) · [Android 存储与升级](docs/android-storage.md) · [协议与测试记录](docs/validation.md)
-
-## 安装与试用
-
-**0.2.2 测试版** 请在两端的「设置」底部核对版本。两端都升级后，手机选择接收目录期间若连接被重置，电脑会尝试恢复原请求，仍需手机确认接收。真机存储、后台传输和安全评审仍待完成，请先用非敏感样本验证。
-
-仓库提供源码。安装包由 [Windows 脚本](scripts/build-windows.ps1)或 [Linux 脚本](scripts/build.sh)生成到 `dist/`。也可在 [GitHub Actions](https://github.com/LazyCharles07/FileTrans/actions/workflows/build.yml) 中选择构建成功的运行记录，下载对应的产物并解压。
-
-| 平台 | 构建产物 | 使用方式 |
-| --- | --- | --- |
-| Android 10 及以上，arm64 或 x86_64 | `FileTrans-test.apk` | 复制到手机或平板，用文件管理器打开安装，无需 USB 调试 |
-| Windows 10/11 x64 | `FileTrans-windows-x86_64.zip` | 解压整个目录后运行其中的 `filetrans.exe` |
-| Ubuntu x86_64 | `FileTrans-amd64.deb` | 在安装包所在目录执行 `sudo apt install ./FileTrans-amd64.deb` |
-| Linux x86_64，含 GTK 3 | `FileTrans-linux-x86_64.tar.gz` | 解压整个目录后运行其中的 `filetrans` |
-
-Android 覆盖安装需要相同签名。不同电脑或不同 CI 运行生成的测试签名可能不同。请保留原安装和数据，升级前先阅读[存储说明](docs/android-storage.md)。在可信局域网中，可用 `./scripts/install-android.sh --share` 临时分享本机的 APK。
 
 ## 使用流程
 
@@ -38,6 +38,8 @@ Android 覆盖安装需要相同签名。不同电脑或不同 CI 运行生成�
 - 文件区获得焦点后，用 Ctrl+F 搜索、F5 刷新、Ctrl+A 全选、退格键返回上一级。Esc 先关闭搜索，再按可取消选择。
 
 ## 构建
+
+安装包由 [Windows 脚本](scripts/build-windows.ps1)或 [Linux 脚本](scripts/build.sh)生成到 `dist/`。也可在 [GitHub Actions](https://github.com/LazyCharles07/FileTrans/actions/workflows/build.yml) 中选择构建成功的运行记录，下载对应的产物并解压。
 
 Windows x64 请按 [Windows 指南](docs/setup-windows.md)准备 Flutter、Rust MSVC 和 Visual Studio C++ 工具链，在 PowerShell 运行 `.\scripts\build-windows.ps1`。
 
